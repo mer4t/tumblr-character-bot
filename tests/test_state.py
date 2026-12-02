@@ -1,35 +1,48 @@
+import hashlib
+
 from charbot.state import State, key_hash, load_state, save_state
+
+SECRET = "topsecretvalue"
 
 
 def test_key_hash_stable_and_opaque():
-    a = key_hash("post", "x", "1")
-    assert a == key_hash("post", "x", "1")
+    a = key_hash("s1", "post", "b", "1")
+    assert a == key_hash("s1", "post", "b", "1")
     assert len(a) == 16
-    assert "x" not in a
+    assert a != key_hash("s2", "post", "b", "1")
+    plain = hashlib.sha256(b"post:b:1").hexdigest()[:16]
+    assert a != plain
+    assert a != hashlib.sha256(b"post\x1fb\x1f1").hexdigest()[:16]
 
 
 def test_roundtrip_contains_no_plaintext(tmp_path):
     path = tmp_path / "state.json"
-    s = State()
+    s = State(secret=SECRET)
     s.day = "2026-12-02"
-    s.notifications_since = 100
-    s.likes_since = 200
-    key = key_hash("post", "secretblog", "123")
+    s.notifications_since = 111
+    s.likes_since = 222
+    key = s.key("post", "secretblog", "98765")
     s.mark_handled(key, 1000)
     s.record_publish("secretblog")
     save_state(s, path)
     text = path.read_text(encoding="utf-8")
     assert "secretblog" not in text
+    assert "98765" not in text
+    assert SECRET not in text
     assert text.endswith("\n")
-    loaded = load_state(path)
+    assert list(tmp_path.iterdir()) == [path]
+    loaded = load_state(path, SECRET)
     assert loaded == s
     assert loaded.is_handled(key)
     assert loaded.published_today == 1
+    assert loaded.secret == SECRET
+    assert not loaded.blog_allowed("secretblog", 1)
 
 
 def test_roll_day_resets_counters():
-    blog = key_hash("blog", "b")
-    s = State(day="2026-12-01", published_today=30, per_blog_today={blog: 3})
+    s = State(secret=SECRET)
+    blog = s.key("blog", "b")
+    s.day, s.published_today, s.per_blog_today = "2026-12-01", 30, {blog: 3}
     s.roll_day("2026-12-01")
     assert s.published_today == 30 and s.per_blog_today == {blog: 3}
     s.roll_day("2026-12-02")
@@ -42,14 +55,14 @@ def test_limits():
     s = State(published_today=30)
     assert not s.can_publish(30)
     assert s.can_publish(31)
-    s = State()
+    s = State(secret=SECRET)
     for _ in range(3):
         s.record_publish("a")
     assert not s.blog_allowed("a", 3)
     assert s.blog_allowed("b", 3)
     s.record_publish(None)
     assert s.published_today == 4
-    assert s.per_blog_today == {key_hash("blog", "a"): 3}
+    assert s.per_blog_today == {s.key("blog", "a"): 3}
 
 
 def test_prune_drops_old_handled():
@@ -63,13 +76,14 @@ def test_prune_drops_old_handled():
 
 
 def test_load_missing_file_returns_empty(tmp_path):
-    s = load_state(tmp_path / "nope.json")
+    s = load_state(tmp_path / "nope.json", SECRET)
     assert s == State()
     assert s.handled == {} and s.notifications_since is None
     assert s.day == "" and s.published_today == 0
+    assert s.secret == SECRET
 
 
 def test_load_empty_object(tmp_path):
     path = tmp_path / "state.json"
     path.write_text("{}", encoding="utf-8")
-    assert load_state(path) == State()
+    assert load_state(path, SECRET) == State()
