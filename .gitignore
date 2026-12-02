@@ -1,0 +1,8 @@
+__pycache__/
+.venv/
+.env
+persona.local.md
+explore-output/
+docs/
+.superpowers/
+.pytest_cache/
