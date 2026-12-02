@@ -48,6 +48,8 @@ def _int(env: Mapping[str, str], name: str, default: int) -> int:
 def _persona(env: Mapping[str, str]) -> str:
     if env.get("PERSONA"):
         return env["PERSONA"]
+    if env.get("GITHUB_ACTIONS") == "true":
+        raise ConfigError("PERSONA secret is missing or empty")
     path = env.get("PERSONA_FILE") or DEFAULT_PERSONA_FILE
     try:
         return Path(path).read_text(encoding="utf-8")

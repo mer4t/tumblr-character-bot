@@ -51,3 +51,11 @@ def test_limits_overridable():
     cfg = load_config(env)
     assert cfg.daily_limit == 5
     assert cfg.per_blog_limit == 2
+
+
+def test_persona_required_in_actions(tmp_path):
+    env = dict(REQUIRED)
+    del env["PERSONA"]
+    env["GITHUB_ACTIONS"] = "true"
+    with pytest.raises(ConfigError, match="PERSONA"):
+        load_config(env)

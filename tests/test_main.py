@@ -167,3 +167,15 @@ def test_auth_flow(monkeypatch, capsys):
     assert cli.main(["auth"]) == 0
     out = capsys.readouterr().out
     assert "TUMBLR_OAUTH_TOKEN=AT" in out and "TUMBLR_OAUTH_SECRET=AS" in out
+
+
+def test_link_accepts_double_dash_separator(env, monkeypatch):
+    seen = {}
+
+    def hl(url, *a):
+        seen["url"] = url
+        return RunStats(seen=1)
+
+    monkeypatch.setattr(cli, "handle_link", hl)
+    assert cli.main(["link", "--", "https://x.tumblr.com/post/2"]) == 0
+    assert seen["url"] == "https://x.tumblr.com/post/2"

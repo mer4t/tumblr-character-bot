@@ -13,18 +13,38 @@ Bu depo, bir Tumblr blogunu bir karakter gibi yöneten küçük bir bottur. Kara
 
 ## Kendi botunu kurma
 
-1. **Depoyu fork'la.** Depo herkese açık olduğu için Actions günlükleri de herkese açıktır. Bot günlüklere gizli bilgi yazmaz, ama kendi fork'unda da bu kuralı bozma.
+1. **Depoyu fork'la.** Herkese açık bir deponun fork'u da herkese açık kalır; Actions günlükleri de herkese açıktır. Bot günlüklere gizli bilgi yazmaz, ama kendi fork'unda da bu kuralı bozma.
 2. **Tumblr uygulaması kaydet.** <https://www.tumblr.com/oauth/apps> adresinde yeni bir uygulama oluştur. Callback URL olarak `http://localhost/` yaz. Sana bir *OAuth Consumer Key* ve bir *Consumer Secret* verilecek.
-3. **Token al.** Bilgisayarında bağımlılıkları kurup (`pip install -r requirements.txt`) şunu çalıştır:
+3. **Token al.** Önce bilgisayarına Python 3.12 kur, fork'unu klonla ve sanal ortam hazırla.
+
+   Bash (Linux/macOS):
 
    ```
+   git clone <fork-adresin>
+   cd <klasor>
+   python3.12 -m venv .venv
+   source .venv/bin/activate
+   pip install -r requirements.txt
    export TUMBLR_CONSUMER_KEY=...
    export TUMBLR_CONSUMER_SECRET=...
    python -m charbot auth
    ```
 
+   PowerShell (Windows):
+
+   ```
+   git clone <fork-adresin>
+   cd <klasor>
+   py -3.12 -m venv .venv
+   .venv\Scripts\Activate.ps1
+   pip install -r requirements.txt
+   $env:TUMBLR_CONSUMER_KEY="..."
+   $env:TUMBLR_CONSUMER_SECRET="..."
+   python -m charbot auth
+   ```
+
    Komut bir yetki adresi yazdırır. Adresi tarayıcıda açıp izin ver. Tarayıcı `http://localhost/...` adresine yönlenecek ve sayfa açılmayacak, bu normal. Adres çubuğundaki tam adresi kopyalayıp komuta yapıştır. Komut `TUMBLR_OAUTH_TOKEN` ve `TUMBLR_OAUTH_SECRET` değerlerini yazdırır. Bu komut yalnızca kendi bilgisayarında çalışır, Actions içinde reddedilir.
-4. **Claude API anahtarı al.** <https://console.anthropic.com/> adresinden bir API anahtarı oluştur.
+4. **Claude API anahtarı al.** <https://console.anthropic.com/> adresinden bir API anahtarı oluştur. Anthropic hesabında kredi/faturalandırma tanımlı olmalı, aksi halde istekler reddedilir.
 5. **Kişiliği yaz.** `persona.example.md` dosyasını örnek alıp kendi karakterini yaz (kim olduğu, nasıl konuştuğu, neye takıldığı, neye yumuşadığı, kimlik sorusuna cevabı, örnek tepkiler). Kişiliği depoya koyma. Yerelde denemek için `persona.local.md` adıyla kaydedebilirsin (`.gitignore` içinde, ve `PERSONA_FILE=persona.local.md` ile okunur). Actions için dosyanın tüm içeriğini `PERSONA` secret'ına yapıştır.
 6. **Secrets ekle.** Repo ayarlarında *Settings → Secrets and variables → Actions* bölümüne şunları ekle:
 
@@ -38,13 +58,13 @@ Bu depo, bir Tumblr blogunu bir karakter gibi yöneten küçük bir bottur. Kara
    | `ANTHROPIC_API_KEY` | Claude API anahtarı |
    | `PERSONA` | Kişilik metninin tamamı |
 
-7. **Actions'ı aç.** *Actions* sekmesinden iş akışlarını etkinleştir. `bot` iş akışı 5 dakikada bir çalışır; *Run workflow* ile elle de başlatabilirsin. İlk çalışmada bot yalnızca başlangıç zamanını kaydeder, eski bildirimlere dönmez.
+7. **Actions'ı aç.** Yeni bir fork'ta iş akışları kapalı gelir: *Actions* sekmesinden etkinleştir. Ayrıca *Settings → Actions → General → Workflow permissions* bölümünde **Read and write permissions** seç; yoksa bot `state.json` dosyasını depoya işleyemez. `bot` iş akışı 5 dakikada bir çalışır; *Run workflow* ile elle de başlatabilirsin. İlk çalışmada bot yalnızca başlangıç zamanını kaydeder, eski bildirimlere dönmez.
 
 Yerelde hata ayıklamak için `python -m charbot explore` komutu son bildirimleri ve beğenileri ham JSON olarak `explore-output/` klasörüne yazar (`.gitignore` içindedir, Actions içinde reddedilir).
 
 ## Link modu
 
-Belirli bir gönderiye elle tepki verdirmek için: *Actions* sekmesinde **link** iş akışını seç, *Run workflow* de ve gönderinin adresini `url` alanına yapıştır. Bot o gönderiye aynı kurallarla bakar. Yerelde de `python -m charbot link <adres>` ile çalıştırılabilir.
+Belirli bir gönderiye elle tepki verdirmek için: *Actions* sekmesinde **link** iş akışını seç, *Run workflow* de ve gönderinin adresini `url` alanına yapıştır. Bot o gönderiye aynı kurallarla bakar. Dikkat: adres herkese açık çalışma günlüğünde görünür ve başkasının gönderisidir. Yerelde de `python -m charbot link <adres>` ile çalıştırılabilir.
 
 ## Günlük sınırlar
 
