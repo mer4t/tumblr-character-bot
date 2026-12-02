@@ -1,0 +1,96 @@
+"""Command line entry point: python -m charbot {run,link,explore,auth}."""
+from __future__ import annotations
+
+import argparse
+import os
+import sys
+import time
+from datetime import datetime, timezone
+
+from . import local_tools
+from .actions import RunStats
+from .brain import Brain
+from .config import ConfigError, load_config
+from .handlers import HANDLED_WINDOW_DAYS, handle_likes, handle_link, handle_mentions
+from .state import load_state, save_state
+from .tumblr_client import TumblrClient
+
+
+def _parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(prog="charbot")
+    sub = p.add_subparsers(dest="command", required=True)
+    sub.add_parser("run", help="process new mentions and likes")
+    link = sub.add_parser("link", help="act on a single post URL")
+    link.add_argument("url")
+    sub.add_parser("explore", help="dump raw API JSON (local only)")
+    sub.add_parser("auth", help="get OAuth token and secret (local only)")
+    return p
+
+
+def _run(args) -> int:
+    cfg = load_config()
+    state = load_state(cfg.state_path, cfg.consumer_secret)
+    now = int(time.time())
+    state.roll_day(datetime.fromtimestamp(now, timezone.utc).strftime("%Y-%m-%d"))
+    tumblr = TumblrClient(cfg)
+    brain = Brain(cfg)
+    try:
+        if args.command == "link":
+            print(handle_link(args.url, tumblr, brain, state, cfg, now).summary("link"))
+        else:
+            mentions = handle_mentions(tumblr, brain, state, cfg, now)
+            print(mentions.summary("mentions"))
+            # If mentions hit the daily limit, likes are not attempted; the likes
+            # line is still printed (all zeros) so the output shape is stable.
+            if mentions.stopped:
+                likes = RunStats()
+            else:
+                likes = handle_likes(tumblr, brain, state, cfg, now)
+            print(likes.summary("likes"))
+    finally:
+        # Save even when something went wrong midway; handlers mark items as they go.
+        state.prune(now, max_age_days=HANDLED_WINDOW_DAYS)
+        save_state(state, cfg.state_path)
+    return 0
+
+
+def _explore() -> int:
+    paths = local_tools.explore(TumblrClient(load_config()))
+    for p in paths:
+        print(f"wrote {p}")
+    return 0
+
+
+def _auth() -> int:
+    key = os.environ.get("TUMBLR_CONSUMER_KEY")
+    secret = os.environ.get("TUMBLR_CONSUMER_SECRET")
+    if not key or not secret:
+        print("TUMBLR_CONSUMER_KEY and TUMBLR_CONSUMER_SECRET are required", file=sys.stderr)
+        return 1
+    token, token_secret = local_tools.auth(key, secret)
+    print(f"TUMBLR_OAUTH_TOKEN={token}")
+    print(f"TUMBLR_OAUTH_SECRET={token_secret}")
+    return 0
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = _parser().parse_args(argv)
+    if args.command in ("explore", "auth") and local_tools.in_actions():
+        print(f"'{args.command}' must not run in GitHub Actions", file=sys.stderr)
+        return 2
+    try:
+        if args.command == "explore":
+            return _explore()
+        if args.command == "auth":
+            return _auth()
+        return _run(args)
+    except ConfigError as e:
+        print(f"config error: {e}", file=sys.stderr)  # ConfigError messages never hold values
+        return 1
+    except Exception as e:  # noqa: BLE001 - message could leak values, print the type only
+        print(f"unexpected error: {type(e).__name__}", file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

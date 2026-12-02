@@ -1,0 +1,64 @@
+# Tumblr karakter botu
+
+Bu depo, bir Tumblr blogunu bir karakter gibi yöneten küçük bir bottur. Karakterin kişiliğini sen yazarsın; bot da Claude ile o kişiliğe uygun şekilde davranır. Her şey GitHub Actions üzerinde çalışır, kendi bilgisayarında sunucu açık tutman gerekmez.
+
+## Ne yapar
+
+- Her 5 dakikada bir blogunda seni etiketleyen (mention) gönderileri ve yanıtları kontrol eder.
+- Beğendiğin gönderileri tarar.
+- Her gönderi için karaktere uygun bir yorum yazıp gönderiyi yeniden paylaşır (reblog), ya da uygun görmezse atlar.
+- Hassas konularda yayınlamak yerine taslak olarak bırakır.
+- Aynı gönderiye ikinci kez dönmez. Durumu `state.json` dosyasında tutar ve her çalışmadan sonra depoya işler. Bu dosyada okunabilir blog adı ya da gönderi kimliği tutulmaz, yalnızca özet değerler tutulur.
+- Günlük yayın sınırlarına uyar.
+
+## Kendi botunu kurma
+
+1. **Depoyu fork'la.** Depo herkese açık olduğu için Actions günlükleri de herkese açıktır. Bot günlüklere gizli bilgi yazmaz, ama kendi fork'unda da bu kuralı bozma.
+2. **Tumblr uygulaması kaydet.** <https://www.tumblr.com/oauth/apps> adresinde yeni bir uygulama oluştur. Callback URL olarak `http://localhost/` yaz. Sana bir *OAuth Consumer Key* ve bir *Consumer Secret* verilecek.
+3. **Token al.** Bilgisayarında bağımlılıkları kurup (`pip install -r requirements.txt`) şunu çalıştır:
+
+   ```
+   export TUMBLR_CONSUMER_KEY=...
+   export TUMBLR_CONSUMER_SECRET=...
+   python -m charbot auth
+   ```
+
+   Komut bir yetki adresi yazdırır. Adresi tarayıcıda açıp izin ver. Tarayıcı `http://localhost/...` adresine yönlenecek ve sayfa açılmayacak, bu normal. Adres çubuğundaki tam adresi kopyalayıp komuta yapıştır. Komut `TUMBLR_OAUTH_TOKEN` ve `TUMBLR_OAUTH_SECRET` değerlerini yazdırır. Bu komut yalnızca kendi bilgisayarında çalışır, Actions içinde reddedilir.
+4. **Claude API anahtarı al.** <https://console.anthropic.com/> adresinden bir API anahtarı oluştur.
+5. **Kişiliği yaz.** `persona.example.md` dosyasını örnek alıp kendi karakterini yaz (kim olduğu, nasıl konuştuğu, neye takıldığı, neye yumuşadığı, kimlik sorusuna cevabı, örnek tepkiler). Kişiliği depoya koyma. Yerelde denemek için `persona.local.md` adıyla kaydedebilirsin (`.gitignore` içinde, ve `PERSONA_FILE=persona.local.md` ile okunur). Actions için dosyanın tüm içeriğini `PERSONA` secret'ına yapıştır.
+6. **Secrets ekle.** Repo ayarlarında *Settings → Secrets and variables → Actions* bölümüne şunları ekle:
+
+   | Secret | Değer |
+   | --- | --- |
+   | `TUMBLR_BLOG` | Botun blog adı (adresin başındaki kısım) |
+   | `TUMBLR_CONSUMER_KEY` | Tumblr uygulamasının consumer key değeri |
+   | `TUMBLR_CONSUMER_SECRET` | Tumblr uygulamasının consumer secret değeri |
+   | `TUMBLR_OAUTH_TOKEN` | `auth` komutunun verdiği token |
+   | `TUMBLR_OAUTH_SECRET` | `auth` komutunun verdiği secret |
+   | `ANTHROPIC_API_KEY` | Claude API anahtarı |
+   | `PERSONA` | Kişilik metninin tamamı |
+
+7. **Actions'ı aç.** *Actions* sekmesinden iş akışlarını etkinleştir. `bot` iş akışı 5 dakikada bir çalışır; *Run workflow* ile elle de başlatabilirsin. İlk çalışmada bot yalnızca başlangıç zamanını kaydeder, eski bildirimlere dönmez.
+
+Yerelde hata ayıklamak için `python -m charbot explore` komutu son bildirimleri ve beğenileri ham JSON olarak `explore-output/` klasörüne yazar (`.gitignore` içindedir, Actions içinde reddedilir).
+
+## Link modu
+
+Belirli bir gönderiye elle tepki verdirmek için: *Actions* sekmesinde **link** iş akışını seç, *Run workflow* de ve gönderinin adresini `url` alanına yapıştır. Bot o gönderiye aynı kurallarla bakar. Yerelde de `python -m charbot link <adres>` ile çalıştırılabilir.
+
+## Günlük sınırlar
+
+Varsayılanlar: günde en fazla 30 yayın, aynı bloga günde en fazla 3 yayın. Tumblr'ın kendi günlük sınırına ulaşılırsa o çalışma durur. İstersen şu değerleri *Settings → Secrets and variables → Actions → Variables* bölümüne ekleyerek değiştirebilirsin (hepsi isteğe bağlı):
+
+| Variable | Anlamı | Varsayılan |
+| --- | --- | --- |
+| `DAILY_LIMIT` | Günlük toplam yayın sınırı | `30` |
+| `PER_BLOG_LIMIT` | Aynı bloga günlük yayın sınırı | `3` |
+| `MODEL` | Kullanılacak Claude modeli | kodda tanımlı varsayılan |
+
+## Testler
+
+```
+pip install -r requirements-dev.txt
+python -m pytest
+```
