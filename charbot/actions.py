@@ -1,11 +1,9 @@
-"""Shared action: turn a Claude decision into publish / draft / skip. Prints nothing."""
+"""Shared action: turn an LLM decision into publish / draft / skip. Prints nothing."""
 from __future__ import annotations
 
 from dataclasses import dataclass
 
-import anthropic
-
-from .brain import Trigger
+from .brain import LLMError, LLMRateLimited, Trigger
 from .config import Config
 from .npf import Mention, build_comment_content
 from .posts import PostContext
@@ -37,14 +35,18 @@ def is_own_blog(name: str | None, cfg: Config) -> bool:
 
 
 class StopRun(Exception):
-    """Stop acting for this run: Tumblr's daily limit (403/8023) or our own cap."""
+    """Stop acting for this run, leaving the current item for a later run.
+
+    Raised for Tumblr's daily limit (403/8023), the LLM provider's quota or rate limit,
+    and (as OwnDailyLimit) our own cap.
+    """
 
 
 class OwnDailyLimit(StopRun):
-    """Our own daily publish cap or Claude call budget is used up (not Tumblr's)."""
+    """Our own daily publish cap or LLM call budget is used up (not Tumblr's)."""
 
 
-# Claude calls per day, as a multiple of the publish limits. Skips and drafts also cost
+# LLM calls per day, as a multiple of the publish limits. Skips and drafts also cost
 # a call, so these bound API spend even when little gets published.
 CLAUDE_BUDGET_FACTOR = 3
 TAGGER_BUDGET_FACTOR = 2
@@ -131,7 +133,11 @@ def act(
             tagger_is_author=tagger_is_author,
             reply_text=reply_text,
         )
-    except anthropic.APIError:
+    except LLMRateLimited as e:
+        # Provider quota: no more LLM calls this run; the item retries next run.
+        stats.errors += 1
+        raise StopRun from e
+    except LLMError:
         stats.errors += 1
         return False
 

@@ -1,9 +1,9 @@
-import anthropic
-import httpx2
+from pathlib import Path
+
 import pytest
 
 from charbot.actions import OwnDailyLimit, RunStats, StopRun, act
-from charbot.brain import Decision
+from charbot.brain import Decision, LLMError, LLMRateLimited
 from charbot.config import Config
 from charbot.npf import Mention
 from charbot.posts import PostContext
@@ -231,9 +231,7 @@ def test_claude_budget_does_not_block_link():
 
 
 def test_claude_calls_counted_even_when_they_fail():
-    exc = anthropic.APIConnectionError(
-        request=httpx2.Request("POST", "https://api.anthropic.com")
-    )
+    exc = LLMError("network")
     _, state, _ = run(FakeTumblr(), FakeBrain(exc=exc), tagger="tagger")
     assert state.claude_calls_today == 1
     assert state.attempts_per_blog_today == {state.key("blog", "tagger"): 1}
@@ -248,10 +246,8 @@ def test_own_daily_limit_does_not_block_link():
     assert result is True and stats.drafted == 1
 
 
-def test_claude_api_error_leaves_item_unhandled():
-    exc = anthropic.APIConnectionError(
-        request=httpx2.Request("POST", "https://api.anthropic.com")
-    )
+def test_llm_error_leaves_item_unhandled():
+    exc = LLMError("network")
     t, b = FakeTumblr(), FakeBrain(exc=exc)
     result, state, stats = run(t, b)
     assert result is False
@@ -311,3 +307,25 @@ def test_own_post_skipped_case_insensitive():
     assert result is True
     assert b.calls == 0 and t.reblogs == []
     assert stats.skipped == 1
+
+
+@pytest.mark.parametrize("trigger", ["mention_post", "like", "link"])
+def test_llm_rate_limit_stops_run_and_leaves_item_unhandled(trigger):
+    t, b = FakeTumblr(), FakeBrain(exc=LLMRateLimited("429"))
+    state, stats = State(secret="s"), RunStats()
+    with pytest.raises(StopRun) as exc:
+        act(tumblr=t, brain=b, state=state, cfg=make_cfg(), ctx=make_ctx(),
+            trigger=trigger, stats=stats, now=NOW, tagger="tagger")
+    # Not our own cap: mentions must not be dropped as handled.
+    assert not isinstance(exc.value, OwnDailyLimit)
+    assert stats.errors == 1
+    assert not handled(state)
+    assert t.reblogs == [] and t.notes == []
+    assert state.claude_calls_today == 1
+
+
+def test_actions_does_not_import_provider_sdks():
+    import charbot.actions as actions_module
+
+    src = Path(actions_module.__file__).read_text(encoding="utf-8")
+    assert "anthropic" not in src and "google" not in src

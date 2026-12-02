@@ -5,8 +5,8 @@ import anthropic
 import httpx2
 import pytest
 
-from charbot.brain import Brain, Decision
-from charbot.config import Config
+from charbot.brain import Brain, Decision, LLMError, LLMRateLimited
+from charbot.config import Config, ConfigError
 from charbot.posts import PostContext
 
 
@@ -31,7 +31,7 @@ def _resp(text=None, stop_reason="end_turn", extra=()):
     return SimpleNamespace(stop_reason=stop_reason, content=content)
 
 
-def _make_cfg():
+def _make_cfg(**kw):
     return Config(
         blog_name="b",
         consumer_key="ck",
@@ -39,7 +39,9 @@ def _make_cfg():
         oauth_token="t",
         oauth_secret="s",
         persona="PERSONA-TEXT-123",
+        provider="claude",
         model="test-model",
+        **kw,
     )
 
 
@@ -111,9 +113,17 @@ def test_unknown_action_becomes_skip():
     assert d == Decision("skip", "", "invalid_output")
 
 
-def test_api_error_propagates():
+def test_api_error_propagates_as_llm_error():
     err = anthropic.APIConnectionError(request=httpx2.Request("POST", "https://api.anthropic.com/v1/messages"))
-    with pytest.raises(anthropic.APIConnectionError):
+    with pytest.raises(LLMError) as exc:
+        _decide(FakeClient(error=err))
+    assert not isinstance(exc.value, LLMRateLimited)
+
+
+def test_claude_rate_limit_becomes_llm_rate_limited():
+    req = httpx2.Request("POST", "https://api.anthropic.com/v1/messages")
+    err = anthropic.RateLimitError("rate limited", response=httpx2.Response(429, request=req), body=None)
+    with pytest.raises(LLMRateLimited):
         _decide(FakeClient(error=err))
 
 
@@ -155,8 +165,13 @@ def test_default_client_has_timeout_and_retries(monkeypatch):
         return FakeClient()
 
     monkeypatch.setattr(anthropic, "Anthropic", fake_anthropic)
-    Brain(_make_cfg())
-    assert seen == {"timeout": 90, "max_retries": 2}
+    Brain(_make_cfg(anthropic_api_key="a-key"))
+    assert seen == {"api_key": "a-key", "timeout": 90, "max_retries": 2}
+
+
+def test_missing_anthropic_key_is_config_error_naming_variable():
+    with pytest.raises(ConfigError, match="ANTHROPIC_API_KEY"):
+        Brain(_make_cfg())
 
 
 @pytest.mark.parametrize("action", ["reply", "sensitive"])

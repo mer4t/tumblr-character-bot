@@ -1,11 +1,9 @@
 import json
 from pathlib import Path
 
-import anthropic
-import httpx2
 
 from charbot.actions import RunStats
-from charbot.brain import Decision
+from charbot.brain import Decision, LLMError, LLMRateLimited
 from charbot.config import Config
 from charbot.handlers import (
     MentionTarget,
@@ -199,9 +197,9 @@ def test_same_post_from_two_triggers_replied_once():
     assert len(t.reblogs) == 1
 
 
-def test_claude_error_keeps_notification_for_retry():
+def test_llm_error_keeps_notification_for_retry():
     s = mstate()
-    err = anthropic.APIConnectionError(request=httpx2.Request("POST", "https://x.test"))
+    err = LLMError("network")
     t = FakeTumblr(notifications=[notif(1)])
     stats = handle_mentions(t, FakeBrain(exc=err), s, cfg(), NOW)
     assert stats.errors == 1
@@ -352,10 +350,10 @@ def test_tagger_is_author_case_insensitive():
     assert b.calls[0][1]["tagger_is_author"] is True
 
 
-API_ERR = anthropic.APIConnectionError(request=httpx2.Request("POST", "https://x.test"))
+API_ERR = LLMError("network")
 
 
-def test_claude_error_three_runs_gives_up_mention():
+def test_llm_error_three_runs_gives_up_mention():
     s = mstate()
     t = FakeTumblr(notifications=[notif(1)])
     b = FakeBrain(exc=API_ERR)
@@ -372,7 +370,7 @@ def test_claude_error_three_runs_gives_up_mention():
     assert len(b.calls) == 3
 
 
-def test_claude_error_three_runs_gives_up_like_and_moves_cursor():
+def test_llm_error_three_runs_gives_up_like_and_moves_cursor():
     s = State(secret="s", likes_since=SINCE)
     like = {"liked_timestamp": SINCE + 5, "blog_name": "mossyfern", "id_string": "5"}
     t = FakeTumblr(likes=[like])
@@ -507,3 +505,44 @@ def test_mention_claude_calls_counted_per_tagger():
     handle_mentions(t, FakeBrain(), s, cfg(), NOW)
     assert s.claude_calls_today == 1
     assert s.attempts_per_blog_today == {s.key("blog", "mossyfern"): 1}
+
+
+RATE_LIMITED = LLMRateLimited("429")
+
+
+def test_llm_rate_limit_stops_mentions_and_keeps_them_for_next_run():
+    s = mstate()
+    t = FakeTumblr(notifications=[notif(1, ts=SINCE + 1), notif(2, ts=SINCE + 2)])
+    b = FakeBrain(exc=RATE_LIMITED)
+    stats = handle_mentions(t, b, s, cfg(), NOW)
+    assert stats.stopped
+    assert len(b.calls) == 1  # no further LLM calls this run
+    assert not s.is_handled(s.key("notif", "1"))
+    assert not s.is_handled(s.key("notif", "2"))
+    assert s.attempts == {}  # a rate limit is not a failed attempt
+    b.exc = None
+    handle_mentions(t, b, s, cfg(), NOW)
+    assert s.is_handled(s.key("notif", "1")) and s.is_handled(s.key("notif", "2"))
+    assert len(t.reblogs) == 2
+
+
+def test_llm_rate_limit_stops_likes_without_moving_cursor():
+    s = State(secret="s", likes_since=SINCE)
+    likes = [
+        {"liked_timestamp": SINCE + 5, "blog_name": "mossyfern", "id_string": "5"},
+        {"liked_timestamp": SINCE + 6, "blog_name": "mossyfern", "id_string": "6"},
+    ]
+    t = FakeTumblr(likes=likes)
+    b = FakeBrain(exc=RATE_LIMITED)
+    stats = handle_likes(t, b, s, cfg(), NOW)
+    assert stats.stopped
+    assert len(b.calls) == 1
+    assert s.likes_since == SINCE
+    assert s.attempts == {}
+
+
+def test_llm_rate_limit_in_link_mode_stops_without_draft():
+    t = FakeTumblr()
+    stats = handle_link("https://www.tumblr.com/someone/123", t, FakeBrain(exc=RATE_LIMITED),
+                        State(secret="s"), cfg(), NOW)
+    assert stats.stopped and t.notes == [] and t.reblogs == []

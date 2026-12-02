@@ -1,4 +1,8 @@
-"""Claude-backed decision: write a comment as the persona, flag it sensitive, or skip."""
+"""LLM-backed decision: write a comment as the persona, flag it sensitive, or skip.
+
+The prompt, output contract and post-processing are shared; a small backend per
+provider (Gemini, Claude) only sends the prompt and returns the JSON text.
+"""
 from __future__ import annotations
 
 import json
@@ -9,7 +13,7 @@ from typing import Literal
 
 import anthropic
 
-from .config import Config
+from .config import Config, require_api_key
 from .posts import PostContext
 
 Trigger = Literal["mention_post", "mention_reply", "like", "link"]
@@ -26,6 +30,18 @@ _SCHEMA = {
     "required": ["action", "comment", "reason"],
     "additionalProperties": False,
 }
+
+
+class LLMError(Exception):
+    """The LLM provider call failed (network, server or request error)."""
+
+
+class LLMRateLimited(LLMError):
+    """The provider's quota or rate limit is used up (HTTP 429 / RESOURCE_EXHAUSTED)."""
+
+
+class _Refused(Exception):
+    """The provider refused or blocked the request; the post is skipped."""
 
 
 @dataclass(frozen=True)
@@ -71,10 +87,63 @@ def _user_message(
     return "\n\n".join(lines)
 
 
+def _parse(text: str | None) -> Decision:
+    if text is None:
+        return _INVALID
+    try:
+        data = json.loads(text)
+        action, comment, reason = data["action"], data["comment"], data["reason"]
+    except (ValueError, KeyError, TypeError):
+        return _INVALID
+    if action not in _ACTIONS or not isinstance(comment, str) or not isinstance(reason, str):
+        return _INVALID
+    if action == "skip":
+        comment = ""
+    elif not comment.strip():
+        return _INVALID
+    elif len(comment) > MAX_COMMENT_CHARS:
+        return Decision("skip", "", "too_long")
+    return Decision(action, comment, reason)
+
+
+class _ClaudeBackend:
+    def __init__(self, cfg: Config, client=None):
+        self._model = cfg.model
+        if client is None:
+            client = anthropic.Anthropic(api_key=require_api_key(cfg), timeout=90, max_retries=2)
+        self._client = client
+
+    def complete(self, system: str, user: str) -> str | None:
+        """Return the JSON text, None if there is none; raise _Refused or LLMError."""
+        try:
+            response = self._client.beta.messages.create(
+                model=self._model,
+                max_tokens=16000,
+                betas=_BETAS,
+                fallbacks="default",
+                system=system,
+                messages=[{"role": "user", "content": user}],
+                output_config={
+                    "effort": "medium",
+                    "format": {"type": "json_schema", "schema": _SCHEMA},
+                },
+            )
+        except anthropic.RateLimitError as e:
+            raise LLMRateLimited("claude rate limit") from e
+        except anthropic.APIError as e:
+            raise LLMError("claude api error") from e
+        if response.stop_reason == "refusal":
+            raise _Refused
+        return next((b.text for b in response.content if b.type == "text"), None)
+
+
+_BACKENDS = {"claude": _ClaudeBackend}
+
+
 class Brain:
-    def __init__(self, cfg: Config, client: anthropic.Anthropic | None = None):
-        self._cfg = cfg
-        self._client = client if client is not None else anthropic.Anthropic(timeout=90, max_retries=2)
+    def __init__(self, cfg: Config, client=None):
+        """client: a provider SDK client to use instead of building one (for tests)."""
+        self._backend = _BACKENDS[cfg.provider](cfg, client)
         rules = Path(__file__).with_name("rules.md").read_text(encoding="utf-8")
         # Fixed text only, so the system prompt stays cacheable.
         self._system = rules + "\n\n---\n\n" + cfg.persona
@@ -88,36 +157,10 @@ class Brain:
         tagger_is_author: bool = True,
         reply_text: str | None = None,
     ) -> Decision:
-        response = self._client.beta.messages.create(
-            model=self._cfg.model,
-            max_tokens=16000,
-            betas=_BETAS,
-            fallbacks="default",
-            system=self._system,
-            messages=[
-                {"role": "user", "content": _user_message(ctx, trigger, tagger, tagger_is_author, reply_text)}
-            ],
-            output_config={
-                "effort": "medium",
-                "format": {"type": "json_schema", "schema": _SCHEMA},
-            },
-        )
-        if response.stop_reason == "refusal":
-            return Decision("skip", "", "refusal")
-        text = next((b.text for b in response.content if b.type == "text"), None)
-        if text is None:
-            return _INVALID
+        """Raises LLMError (LLMRateLimited for quota) when the provider call fails."""
+        user = _user_message(ctx, trigger, tagger, tagger_is_author, reply_text)
         try:
-            data = json.loads(text)
-            action, comment, reason = data["action"], data["comment"], data["reason"]
-        except (ValueError, KeyError, TypeError):
-            return _INVALID
-        if action not in _ACTIONS or not isinstance(comment, str) or not isinstance(reason, str):
-            return _INVALID
-        if action == "skip":
-            comment = ""
-        elif not comment.strip():
-            return _INVALID
-        elif len(comment) > MAX_COMMENT_CHARS:
-            return Decision("skip", "", "too_long")
-        return Decision(action, comment, reason)
+            text = self._backend.complete(self._system, user)
+        except _Refused:
+            return Decision("skip", "", "refusal")
+        return _parse(text)
