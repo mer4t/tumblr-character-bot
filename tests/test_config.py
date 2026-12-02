@@ -21,7 +21,7 @@ def test_load_config_reads_required_vars():
     assert cfg.oauth_token == "ot-value-3"
     assert cfg.oauth_secret == "os-value-4"
     assert cfg.persona == "ben bir karakterim"
-    assert cfg.model == "claude-opus-5-5"
+    assert cfg.model == "gemini-3.8-flash"
     assert cfg.daily_limit == 30
     assert cfg.per_blog_limit == 3
 
@@ -64,3 +64,71 @@ def test_persona_required_in_actions(tmp_path):
 @pytest.mark.parametrize("raw", ["  MyBlog ", "myblog.tumblr.com", "MyBlog.Tumblr.Com\n"])
 def test_blog_name_normalised(raw):
     assert load_config(dict(REQUIRED, TUMBLR_BLOG=raw)).blog_name == "myblog"
+
+
+def test_provider_defaults_to_gemini_with_gemini_model():
+    cfg = load_config(dict(REQUIRED))
+    assert cfg.provider == "gemini"
+    assert cfg.model == "gemini-3.8-flash"
+
+
+@pytest.mark.parametrize("raw", ["", "gemini", " Gemini "])
+def test_provider_gemini_values(raw):
+    assert load_config(dict(REQUIRED, PROVIDER=raw)).provider == "gemini"
+
+
+def test_provider_claude_uses_claude_model():
+    cfg = load_config(dict(REQUIRED, PROVIDER="claude"))
+    assert cfg.provider == "claude"
+    assert cfg.model == "claude-opus-5-5"
+
+
+def test_model_env_overrides_provider_default():
+    assert load_config(dict(REQUIRED, MODEL="m-1")).model == "m-1"
+    assert load_config(dict(REQUIRED, PROVIDER="claude", MODEL="m-2")).model == "m-2"
+
+
+def test_unknown_provider_raises_naming_only_the_variable():
+    with pytest.raises(ConfigError) as exc:
+        load_config(dict(REQUIRED, PROVIDER="openai-secret-xyz"))
+    msg = str(exc.value)
+    assert "PROVIDER" in msg
+    assert "openai-secret-xyz" not in msg
+
+
+def test_api_keys_read_from_env():
+    cfg = load_config(dict(REQUIRED, GEMINI_API_KEY="g-key-9", ANTHROPIC_API_KEY="a-key-8"))
+    assert cfg.gemini_api_key == "g-key-9"
+    assert cfg.anthropic_api_key == "a-key-8"
+
+
+def test_api_keys_not_required_locally():
+    cfg = load_config(dict(REQUIRED))
+    assert cfg.gemini_api_key == "" and cfg.anthropic_api_key == ""
+
+
+def test_gemini_key_required_in_actions():
+    env = dict(REQUIRED, GITHUB_ACTIONS="true", ANTHROPIC_API_KEY="a-key-8")
+    with pytest.raises(ConfigError) as exc:
+        load_config(env)
+    msg = str(exc.value)
+    assert "GEMINI_API_KEY" in msg and "ANTHROPIC_API_KEY" not in msg
+    assert "a-key-8" not in msg
+
+
+def test_anthropic_key_required_in_actions_only_for_claude():
+    env = dict(REQUIRED, GITHUB_ACTIONS="true", PROVIDER="claude", GEMINI_API_KEY="g-key-9")
+    with pytest.raises(ConfigError) as exc:
+        load_config(env)
+    msg = str(exc.value)
+    assert "ANTHROPIC_API_KEY" in msg and "GEMINI_API_KEY" not in msg
+    assert load_config(dict(env, ANTHROPIC_API_KEY="a")).provider == "claude"
+    assert load_config(dict(REQUIRED, GITHUB_ACTIONS="true", GEMINI_API_KEY="g")).provider == "gemini"
+
+
+def test_config_model_defaults_follow_provider_when_built_directly():
+    base = dict(blog_name="b", consumer_key="k", consumer_secret="s",
+                oauth_token="t", oauth_secret="o", persona="p")
+    assert Config(**base).model == "gemini-3.8-flash"
+    assert Config(**base, provider="claude").model == "claude-opus-5-5"
+    assert Config(**base, provider="claude", model="x").model == "x"

@@ -17,6 +17,14 @@ _REQUIRED = {
 }
 
 
+# Default model per LLM provider, used when MODEL is unset.
+# gemini-3.8-flash: stable Flash model on the Gemini API free tier (checked 2026-12-02 at
+# https://ai.google.dev/gemini-api/docs/models and .../pricing).
+DEFAULT_MODELS = {"gemini": "gemini-3.8-flash", "claude": "claude-opus-5-5"}
+# API key environment variable per provider.
+API_KEY_VARS = {"gemini": "GEMINI_API_KEY", "claude": "ANTHROPIC_API_KEY"}
+
+
 class ConfigError(Exception):
     pass
 
@@ -29,10 +37,21 @@ class Config:
     oauth_token: str
     oauth_secret: str
     persona: str
-    model: str = "claude-opus-5-5"
+    provider: str = "gemini"
+    model: str = ""  # "" means the provider's default model
+    gemini_api_key: str = ""
+    anthropic_api_key: str = ""
     daily_limit: int = 30
     per_blog_limit: int = 3
     state_path: Path = Path("state.json")
+
+    def __post_init__(self) -> None:
+        if not self.model:
+            object.__setattr__(self, "model", DEFAULT_MODELS[self.provider])
+
+    def api_key(self) -> str:
+        """The API key of the selected provider ("" when unset)."""
+        return self.gemini_api_key if self.provider == "gemini" else self.anthropic_api_key
 
 
 def _int(env: Mapping[str, str], name: str, default: int) -> int:
@@ -57,6 +76,13 @@ def _persona(env: Mapping[str, str]) -> str:
         raise ConfigError(f"persona file could not be read (from PERSONA_FILE or {DEFAULT_PERSONA_FILE})") from None
 
 
+def _provider(env: Mapping[str, str]) -> str:
+    provider = (env.get("PROVIDER") or "gemini").strip().lower() or "gemini"
+    if provider not in DEFAULT_MODELS:
+        raise ConfigError("PROVIDER must be one of: " + ", ".join(DEFAULT_MODELS))
+    return provider
+
+
 def normalise_blog_name(raw: str) -> str:
     name = raw.strip().lower()
     if name.endswith(".tumblr.com"):
@@ -73,11 +99,28 @@ def load_config(env: Mapping[str, str] | None = None) -> Config:
     values["blog_name"] = normalise_blog_name(values["blog_name"])
     if not values["blog_name"]:
         raise ConfigError("TUMBLR_BLOG is empty")
-    return Config(
+    provider = _provider(env)
+    cfg = Config(
         **values,
         persona=_persona(env),
-        model=env.get("MODEL") or Config.model,
+        provider=provider,
+        model=env.get("MODEL") or "",
+        gemini_api_key=env.get("GEMINI_API_KEY") or "",
+        anthropic_api_key=env.get("ANTHROPIC_API_KEY") or "",
         daily_limit=_int(env, "DAILY_LIMIT", Config.daily_limit),
         per_blog_limit=_int(env, "PER_BLOG_LIMIT", Config.per_blog_limit),
         state_path=Path(env.get("STATE_PATH") or Config.state_path),
     )
+    # Locally the key is only needed once the LLM is used (see require_api_key); in
+    # Actions every run uses it, so fail fast.
+    if env.get("GITHUB_ACTIONS") == "true":
+        require_api_key(cfg)
+    return cfg
+
+
+def require_api_key(cfg: Config) -> str:
+    """Return the selected provider's API key, or raise ConfigError naming its variable."""
+    key = cfg.api_key()
+    if not key:
+        raise ConfigError("missing required environment variables: " + API_KEY_VARS[cfg.provider])
+    return key
