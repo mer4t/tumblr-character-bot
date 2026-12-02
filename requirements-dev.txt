@@ -1,3 +1,4 @@
 -r requirements.txt
-pytest
-responses
+pytest==9.2.0
+responses==0.26.3
+httpx2==2.17.0
