@@ -88,6 +88,17 @@ class State:
             k = self.key("blog", tagger)
             self.attempts_per_blog_today[k] = self.attempts_per_blog_today.get(k, 0) + 1
 
+    def refund_claude_call(self, tagger: str | None) -> None:
+        """Undo record_claude_call when the provider could not serve the call at all."""
+        self.claude_calls_today = max(0, self.claude_calls_today - 1)
+        if tagger is not None:
+            k = self.key("blog", tagger)
+            left = self.attempts_per_blog_today.get(k, 0) - 1
+            if left > 0:
+                self.attempts_per_blog_today[k] = left
+            else:
+                self.attempts_per_blog_today.pop(k, None)
+
     def prune(self, now: int, max_age_days: int = 30) -> None:
         cutoff = now - max_age_days * 86400
         self.handled = {k: t for k, t in self.handled.items() if t >= cutoff}

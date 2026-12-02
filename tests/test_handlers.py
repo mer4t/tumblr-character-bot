@@ -1,9 +1,11 @@
 import json
 from pathlib import Path
 
+import pytest
+
 
 from charbot.actions import RunStats
-from charbot.brain import Decision, LLMError, LLMRateLimited
+from charbot.brain import Decision, LLMError, LLMRateLimited, LLMRejected
 from charbot.config import Config
 from charbot.handlers import (
     MentionTarget,
@@ -92,10 +94,11 @@ class FakeBrain:
         return REPLY
 
 
-def cfg(per_blog_limit=3):
+def cfg(per_blog_limit=3, daily_limit=30):
     return Config(
         blog_name="ownblog", consumer_key="k", consumer_secret="s",
         oauth_token="t", oauth_secret="o", persona="p", per_blog_limit=per_blog_limit,
+        daily_limit=daily_limit,
     )
 
 
@@ -546,3 +549,38 @@ def test_llm_rate_limit_in_link_mode_stops_without_draft():
     stats = handle_link("https://www.tumblr.com/someone/123", t, FakeBrain(exc=RATE_LIMITED),
                         State(secret="s"), cfg(), NOW)
     assert stats.stopped and t.notes == [] and t.reblogs == []
+
+
+@pytest.mark.parametrize("exc", [LLMRateLimited("429"), LLMRejected("bad key")])
+def test_repeated_llm_unavailable_runs_never_drop_mentions_or_spend_budgets(exc):
+    # Small limits: tagger budget 2 x 1 = 2 calls, global budget 3 x 1 = 3 calls.
+    small = cfg(per_blog_limit=1, daily_limit=1)
+    s = mstate()
+    t = FakeTumblr(notifications=[notif(1, ts=SINCE + 1), notif(2, ts=SINCE + 2, tagger="other")])
+    b = FakeBrain(exc=exc)
+    for run in range(8):
+        stats = handle_mentions(t, b, s, small, NOW)
+        assert stats.stopped
+        assert len(b.calls) == run + 1  # one call per run, then stop
+        assert not s.is_handled(s.key("notif", "1"))
+        assert not s.is_handled(s.key("notif", "2"))
+        assert s.claude_calls_today == 0
+        assert s.attempts_per_blog_today == {}
+        assert s.attempts == {}
+    b.exc = None
+    handle_mentions(t, b, s, small, NOW)
+    assert s.is_handled(s.key("notif", "1")) and s.is_handled(s.key("notif", "2"))
+    assert len(t.reblogs) == 1  # daily_limit=1: the second mention hits our own cap
+
+
+@pytest.mark.parametrize("exc", [LLMRateLimited("429"), LLMRejected("bad key")])
+def test_repeated_llm_unavailable_runs_keep_likes_pending(exc):
+    s = State(secret="s", likes_since=SINCE)
+    like = {"liked_timestamp": SINCE + 5, "blog_name": "mossyfern", "id_string": "5"}
+    t = FakeTumblr(likes=[like])
+    b = FakeBrain(exc=exc)
+    for _ in range(4):
+        assert handle_likes(t, b, s, cfg(daily_limit=1), NOW).stopped
+    assert s.likes_since == SINCE
+    assert s.attempts == {} and s.claude_calls_today == 0
+    assert not s.is_handled(s.key("like", "mossyfern", "5"))

@@ -40,8 +40,24 @@ class LLMError(Exception):
     """The LLM provider call failed (network, server or request error)."""
 
 
-class LLMRateLimited(LLMError):
+class LLMUnavailable(LLMError):
+    """The provider cannot serve any request right now, whatever the post.
+
+    The run stops; no item is marked handled or charged an attempt or a call.
+    """
+
+
+class LLMRateLimited(LLMUnavailable):
     """The provider's quota or rate limit is used up (HTTP 429 / RESOURCE_EXHAUSTED)."""
+
+
+class LLMRejected(LLMUnavailable):
+    """The provider rejected the setup: bad or missing key, unknown model (400/401/403/404)."""
+
+
+# HTTP statuses that mean the key, model or request setup is wrong. They would fail for
+# every post, so they stop the run instead of using up per-item retries.
+_REJECTED_STATUS = frozenset({400, 401, 403, 404})
 
 
 class _Refused(Exception):
@@ -134,6 +150,10 @@ class _ClaudeBackend:
             )
         except anthropic.RateLimitError as e:
             raise LLMRateLimited("claude rate limit") from e
+        except anthropic.APIStatusError as e:
+            if e.status_code in _REJECTED_STATUS:
+                raise LLMRejected("claude rejected the request setup") from e
+            raise LLMError("claude api error") from e
         except anthropic.APIError as e:
             raise LLMError("claude api error") from e
         if response.stop_reason == "refusal":
@@ -180,6 +200,8 @@ class _GeminiBackend:
         except genai_errors.APIError as e:
             if e.code == 429 or e.status == "RESOURCE_EXHAUSTED":
                 raise LLMRateLimited("gemini quota") from e
+            if e.code in _REJECTED_STATUS:
+                raise LLMRejected("gemini rejected the request setup") from e
             raise LLMError("gemini api error") from e
         except (httpx2.HTTPError, genai_errors.UnknownApiResponseError) as e:
             raise LLMError("gemini transport error") from e

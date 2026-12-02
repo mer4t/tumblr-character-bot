@@ -5,7 +5,7 @@ import anthropic
 import httpx2
 import pytest
 
-from charbot.brain import Brain, Decision, LLMError, LLMRateLimited
+from charbot.brain import Brain, Decision, LLMError, LLMRateLimited, LLMRejected, LLMUnavailable
 from charbot.config import Config, ConfigError
 from charbot.posts import PostContext
 
@@ -117,14 +117,41 @@ def test_api_error_propagates_as_llm_error():
     err = anthropic.APIConnectionError(request=httpx2.Request("POST", "https://api.anthropic.com/v1/messages"))
     with pytest.raises(LLMError) as exc:
         _decide(FakeClient(error=err))
-    assert not isinstance(exc.value, LLMRateLimited)
+    assert not isinstance(exc.value, LLMUnavailable)
+
+
+@pytest.mark.parametrize("code", [500, 529])
+def test_server_error_is_plain_llm_error(code):
+    req = httpx2.Request("POST", "https://api.anthropic.com/v1/messages")
+    err = anthropic.APIStatusError("server", response=httpx2.Response(code, request=req), body=None)
+    with pytest.raises(LLMError) as exc:
+        _decide(FakeClient(error=err))
+    assert not isinstance(exc.value, LLMUnavailable)
+
+
+@pytest.mark.parametrize(
+    "cls,code",
+    [
+        (anthropic.BadRequestError, 400),
+        (anthropic.AuthenticationError, 401),
+        (anthropic.PermissionDeniedError, 403),
+        (anthropic.NotFoundError, 404),
+    ],
+)
+def test_bad_key_or_model_becomes_llm_rejected(cls, code):
+    req = httpx2.Request("POST", "https://api.anthropic.com/v1/messages")
+    err = cls("rejected", response=httpx2.Response(code, request=req), body=None)
+    with pytest.raises(LLMRejected) as exc:
+        _decide(FakeClient(error=err))
+    assert isinstance(exc.value, LLMUnavailable)
 
 
 def test_claude_rate_limit_becomes_llm_rate_limited():
     req = httpx2.Request("POST", "https://api.anthropic.com/v1/messages")
     err = anthropic.RateLimitError("rate limited", response=httpx2.Response(429, request=req), body=None)
-    with pytest.raises(LLMRateLimited):
+    with pytest.raises(LLMRateLimited) as exc:
         _decide(FakeClient(error=err))
+    assert isinstance(exc.value, LLMUnavailable)
 
 
 def test_untrusted_content_is_delimited():

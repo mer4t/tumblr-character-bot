@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from .brain import LLMError, LLMRateLimited, Trigger
+from .brain import LLMError, LLMUnavailable, Trigger
 from .config import Config
 from .npf import Mention, build_comment_content
 from .posts import PostContext
@@ -37,8 +37,8 @@ def is_own_blog(name: str | None, cfg: Config) -> bool:
 class StopRun(Exception):
     """Stop acting for this run, leaving the current item for a later run.
 
-    Raised for Tumblr's daily limit (403/8023), the LLM provider's quota or rate limit,
-    and (as OwnDailyLimit) our own cap.
+    Raised for Tumblr's daily limit (403/8023), an unavailable LLM provider (quota,
+    rate limit, rejected key or model) and, as OwnDailyLimit, our own cap.
     """
 
 
@@ -133,8 +133,10 @@ def act(
             tagger_is_author=tagger_is_author,
             reply_text=reply_text,
         )
-    except LLMRateLimited as e:
-        # Provider quota: no more LLM calls this run; the item retries next run.
+    except LLMUnavailable as e:
+        # Quota/rate limit or rejected key/model: no more LLM calls this run. The call
+        # was not served, so it is refunded; the item retries next run, uncharged.
+        state.refund_claude_call(charge_blog)
         stats.errors += 1
         raise StopRun from e
     except LLMError:

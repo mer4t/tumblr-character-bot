@@ -150,3 +150,16 @@ def test_prune_drops_attempts_of_handled_keys():
     s.handled = {"done": 100}
     s.prune(100)
     assert s.attempts == {"open": 1}
+
+
+def test_refund_claude_call_undoes_record():
+    s = State(secret=SECRET)
+    s.record_claude_call("a")
+    s.record_claude_call("a")
+    s.refund_claude_call("a")
+    assert s.claude_calls_today == 1
+    assert s.attempts_per_blog_today == {s.key("blog", "a"): 1}
+    s.refund_claude_call("a")
+    s.refund_claude_call(None)
+    assert s.claude_calls_today == 0
+    assert s.attempts_per_blog_today == {}

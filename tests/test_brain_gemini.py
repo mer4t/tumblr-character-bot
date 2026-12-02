@@ -6,7 +6,7 @@ import pytest
 from google import genai
 from google.genai import errors, types
 
-from charbot.brain import Brain, Decision, LLMError, LLMRateLimited
+from charbot.brain import Brain, Decision, LLMError, LLMRateLimited, LLMRejected, LLMUnavailable
 from charbot.config import Config, ConfigError
 from charbot.posts import PostContext
 
@@ -185,15 +185,16 @@ def test_post_processing_same_as_claude():
 )
 def test_quota_error_becomes_llm_rate_limited(body):
     err = errors.ClientError(429, body)
-    with pytest.raises(LLMRateLimited):
+    with pytest.raises(LLMRateLimited) as exc:
         _decide(FakeGemini(error=err))
+    assert isinstance(exc.value, LLMUnavailable)
 
 
 @pytest.mark.parametrize(
     "err",
     [
-        errors.ClientError(400, {"error": {"code": 400, "message": "bad", "status": "INVALID_ARGUMENT"}}),
-        errors.ClientError(403, {"error": {"code": 403, "message": "key", "status": "PERMISSION_DENIED"}}),
+        errors.ClientError(408, {"error": {"code": 408, "message": "slow", "status": "DEADLINE_EXCEEDED"}}),
+        errors.ServerError(500, {"error": {"code": 500, "message": "oops", "status": "INTERNAL"}}),
         errors.ServerError(503, {"error": {"code": 503, "message": "busy", "status": "UNAVAILABLE"}}),
         httpx2.ConnectError("down"),
         httpx2.ReadTimeout("slow"),
@@ -202,7 +203,18 @@ def test_quota_error_becomes_llm_rate_limited(body):
 def test_other_errors_become_llm_error(err):
     with pytest.raises(LLMError) as exc:
         _decide(FakeGemini(error=err))
-    assert not isinstance(exc.value, LLMRateLimited)
+    assert not isinstance(exc.value, LLMUnavailable)
+
+
+@pytest.mark.parametrize(
+    "code,status",
+    [(400, "INVALID_ARGUMENT"), (401, "UNAUTHENTICATED"), (403, "PERMISSION_DENIED"), (404, "NOT_FOUND")],
+)
+def test_bad_key_or_model_becomes_llm_rejected(code, status):
+    err = errors.ClientError(code, {"error": {"code": code, "message": "m", "status": status}})
+    with pytest.raises(LLMRejected) as exc:
+        _decide(FakeGemini(error=err))
+    assert isinstance(exc.value, LLMUnavailable)
 
 
 def test_default_client_has_key_timeout_and_retries(monkeypatch):

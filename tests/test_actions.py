@@ -3,7 +3,7 @@ from pathlib import Path
 import pytest
 
 from charbot.actions import OwnDailyLimit, RunStats, StopRun, act
-from charbot.brain import Decision, LLMError, LLMRateLimited
+from charbot.brain import Decision, LLMError, LLMRateLimited, LLMRejected
 from charbot.config import Config
 from charbot.npf import Mention
 from charbot.posts import PostContext
@@ -309,9 +309,10 @@ def test_own_post_skipped_case_insensitive():
     assert stats.skipped == 1
 
 
+@pytest.mark.parametrize("exc_type", [LLMRateLimited, LLMRejected])
 @pytest.mark.parametrize("trigger", ["mention_post", "like", "link"])
-def test_llm_rate_limit_stops_run_and_leaves_item_unhandled(trigger):
-    t, b = FakeTumblr(), FakeBrain(exc=LLMRateLimited("429"))
+def test_llm_unavailable_stops_run_and_leaves_item_unhandled(trigger, exc_type):
+    t, b = FakeTumblr(), FakeBrain(exc=exc_type("provider"))
     state, stats = State(secret="s"), RunStats()
     with pytest.raises(StopRun) as exc:
         act(tumblr=t, brain=b, state=state, cfg=make_cfg(), ctx=make_ctx(),
@@ -321,7 +322,9 @@ def test_llm_rate_limit_stops_run_and_leaves_item_unhandled(trigger):
     assert stats.errors == 1
     assert not handled(state)
     assert t.reblogs == [] and t.notes == []
-    assert state.claude_calls_today == 1
+    # The call was not served: neither the global nor the tagger budget is charged.
+    assert state.claude_calls_today == 0
+    assert state.attempts_per_blog_today == {}
 
 
 def test_actions_does_not_import_provider_sdks():
