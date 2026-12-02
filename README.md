@@ -1,6 +1,6 @@
 # Tumblr karakter botu
 
-Bu depo, bir Tumblr blogunu bir karakter gibi yöneten küçük bir bottur. Karakterin kişiliğini sen yazarsın; bot da Claude ile o kişiliğe uygun şekilde davranır. Her şey GitHub Actions üzerinde çalışır, kendi bilgisayarında sunucu açık tutman gerekmez.
+Bu depo, bir Tumblr blogunu bir karakter gibi yöneten küçük bir bottur. Karakterin kişiliğini sen yazarsın; bot da bir dil modeliyle (varsayılan olarak ücretsiz Google Gemini, istersen ücretli Claude) o kişiliğe uygun şekilde davranır. Her şey GitHub Actions üzerinde çalışır, kendi bilgisayarında sunucu açık tutman gerekmez.
 
 ## Ne yapar
 
@@ -44,7 +44,7 @@ Bu depo, bir Tumblr blogunu bir karakter gibi yöneten küçük bir bottur. Kara
    ```
 
    Komut bir yetki adresi yazdırır. Adresi tarayıcıda açıp izin ver. Tarayıcı `http://localhost/...` adresine yönlenecek ve sayfa açılmayacak, bu normal. Adres çubuğundaki tam adresi kopyalayıp komuta yapıştır. Komut `TUMBLR_OAUTH_TOKEN` ve `TUMBLR_OAUTH_SECRET` değerlerini yazdırır. Bu komut yalnızca kendi bilgisayarında çalışır, Actions içinde reddedilir.
-4. **Claude API anahtarı al.** <https://console.anthropic.com/> adresinden bir API anahtarı oluştur. Anthropic hesabında kredi/faturalandırma tanımlı olmalı, aksi halde istekler reddedilir.
+4. **Gemini API anahtarı al (ücretsiz).** <https://aistudio.google.com/> adresine Google hesabınla gir ve *Get API key* bölümünden bir API anahtarı oluştur. Kredi kartı gerekmez; bot varsayılan olarak Gemini'nin ücretsiz katmanını kullanır. Dürüst olmak gerekirse: ücretsiz katmanda Google, gönderilen istemleri ve yanıtları ürünlerini geliştirmek için kullanabilir, ve ücretsiz katman sınırları zaman zaman değişir; güncel sınırları AI Studio'dan kontrol et. Claude kullanmak istersen aşağıdaki *Claude'a geçmek* bölümüne bak.
 5. **Kişiliği yaz.** `persona.example.md` dosyasını örnek alıp kendi karakterini yaz (kim olduğu, nasıl konuştuğu, neye takıldığı, neye yumuşadığı, kimlik sorusuna cevabı, örnek tepkiler). Kişiliği depoya koyma. Yerelde denemek için `persona.local.md` adıyla kaydedebilirsin (`.gitignore` içinde, ve `PERSONA_FILE=persona.local.md` ile okunur). Actions için dosyanın tüm içeriğini `PERSONA` secret'ına yapıştır.
 6. **Secrets ekle.** Repo ayarlarında *Settings → Secrets and variables → Actions* bölümüne şunları ekle:
 
@@ -55,7 +55,7 @@ Bu depo, bir Tumblr blogunu bir karakter gibi yöneten küçük bir bottur. Kara
    | `TUMBLR_CONSUMER_SECRET` | Tumblr uygulamasının consumer secret değeri |
    | `TUMBLR_OAUTH_TOKEN` | `auth` komutunun verdiği token |
    | `TUMBLR_OAUTH_SECRET` | `auth` komutunun verdiği secret |
-   | `ANTHROPIC_API_KEY` | Claude API anahtarı |
+   | `GEMINI_API_KEY` | AI Studio'dan aldığın Gemini API anahtarı |
    | `PERSONA` | Kişilik metninin tamamı |
 
 7. **Actions'ı aç.** Yeni bir fork'ta iş akışları kapalı gelir: *Actions* sekmesinden etkinleştir. Ayrıca *Settings → Actions → General → Workflow permissions* bölümünde **Read and write permissions** seç; yoksa bot `state.json` dosyasını depoya işleyemez. `bot` iş akışı 5 dakikada bir çalışır; *Run workflow* ile elle de başlatabilirsin. İlk çalışmada bot yalnızca başlangıç zamanını kaydeder, eski bildirimlere dönmez.
@@ -68,13 +68,24 @@ Belirli bir gönderiye elle tepki verdirmek için: *Actions* sekmesinde **link**
 
 ## Günlük sınırlar
 
-Varsayılanlar: günde en fazla 30 yayın, aynı bloga günde en fazla 3 yayın. Tumblr'ın kendi günlük sınırına ulaşılırsa o çalışma durur. Kendi günlük sınırın dolunca o günün kalan etiketlemeleri atlanır (ertesi güne kalmaz), beğeniler ertesi güne bekler. Claude çağrıları da sınırlıdır: günde en fazla `3 × DAILY_LIMIT` çağrı, aynı kişinin etiketlemeleri için günde en fazla `2 × PER_BLOG_LIMIT` çağrı. Başarısız bir öğe en fazla 3 kez denenir. İstersen şu değerleri *Settings → Secrets and variables → Actions → Variables* bölümüne ekleyerek değiştirebilirsin (hepsi isteğe bağlı):
+Varsayılanlar: günde en fazla 30 yayın, aynı bloga günde en fazla 3 yayın. Tumblr'ın kendi günlük sınırına ulaşılırsa o çalışma durur. Kendi günlük sınırın dolunca o günün kalan etiketlemeleri atlanır (ertesi güne kalmaz), beğeniler ertesi güne bekler. Dil modeli çağrıları da sınırlıdır: günde en fazla `3 × DAILY_LIMIT` çağrı, aynı kişinin etiketlemeleri için günde en fazla `2 × PER_BLOG_LIMIT` çağrı. Başarısız bir öğe en fazla 3 kez denenir. Modelin kotası ya da hız sınırı dolarsa (HTTP 429) o çalışmada başka model çağrısı yapılmaz; kalan öğeler bir sonraki çalışmada tekrar denenir. İstersen şu değerleri *Settings → Secrets and variables → Actions → Variables* bölümüne ekleyerek değiştirebilirsin (hepsi isteğe bağlı):
 
 | Variable | Anlamı | Varsayılan |
 | --- | --- | --- |
 | `DAILY_LIMIT` | Günlük toplam yayın sınırı | `30` |
 | `PER_BLOG_LIMIT` | Aynı bloga günlük yayın sınırı | `3` |
-| `MODEL` | Kullanılacak Claude modeli | kodda tanımlı varsayılan |
+| `PROVIDER` | Dil modeli sağlayıcısı: `gemini` ya da `claude` | `gemini` |
+| `MODEL` | Kullanılacak model kimliği (seçili sağlayıcıya ait olmalı) | sağlayıcıya göre kodda tanımlı varsayılan |
+
+## Claude'a geçmek
+
+Bot varsayılan olarak ücretsiz Gemini ile çalışır. Claude kullanmak istersen (ücretlidir):
+
+1. <https://console.anthropic.com/> adresinden bir API anahtarı oluştur. Anthropic hesabında kredi/faturalandırma tanımlı olmalı, aksi halde istekler reddedilir.
+2. *Settings → Secrets and variables → Actions* bölümünde `ANTHROPIC_API_KEY` secret'ını ekle.
+3. Aynı yerde *Variables* sekmesinde `PROVIDER` değişkenini `claude` olarak ekle. Gemini'ye dönmek için bu değişkeni sil (ya da `gemini` yap).
+
+`MODEL` değişkenini ayarladıysan, sağlayıcıyı değiştirince onu da güncelle ya da sil.
 
 ## Testler
 
