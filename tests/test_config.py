@@ -59,3 +59,8 @@ def test_persona_required_in_actions(tmp_path):
     env["GITHUB_ACTIONS"] = "true"
     with pytest.raises(ConfigError, match="PERSONA"):
         load_config(env)
+
+
+@pytest.mark.parametrize("raw", ["  MyBlog ", "myblog.tumblr.com", "MyBlog.Tumblr.Com\n"])
+def test_blog_name_normalised(raw):
+    assert load_config(dict(REQUIRED, TUMBLR_BLOG=raw)).blog_name == "myblog"

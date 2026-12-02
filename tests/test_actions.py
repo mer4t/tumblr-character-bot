@@ -230,3 +230,12 @@ def test_summary_has_only_counts():
     stats = RunStats(seen=2, published=1, skipped=1)
     stats.stopped = True
     assert stats.summary("likes") == "likes: seen=2 published=1 drafted=0 skipped=1 errors=0"
+
+
+def test_own_post_skipped_case_insensitive():
+    t, b = FakeTumblr(), FakeBrain(REPLY)
+    ctx = make_ctx(blog="OwnBlog")
+    result, state, stats = run(t, b, ctx=ctx)
+    assert result is True
+    assert b.calls == 0 and t.reblogs == []
+    assert stats.skipped == 1

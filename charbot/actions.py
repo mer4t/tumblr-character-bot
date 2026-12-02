@@ -32,6 +32,10 @@ class RunStats:
         )
 
 
+def is_own_blog(name: str | None, cfg: Config) -> bool:
+    return (name or "").strip().lower() == cfg.blog_name.lower()
+
+
 class StopRun(Exception):
     """Tumblr's daily limit (403/8023) or our own daily limit was reached."""
 
@@ -56,7 +60,7 @@ def act(
     if state.is_handled(post_key):
         stats.skipped += 1
         return True
-    if ctx.blog_name == cfg.blog_name:
+    if is_own_blog(ctx.blog_name, cfg):
         stats.skipped += 1
         state.mark_handled(post_key, now)
         return True

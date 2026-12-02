@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from .actions import RunStats, StopRun, act
+from .actions import RunStats, StopRun, act, is_own_blog
 from .config import Config
 from .npf import Mention
 from .posts import PostRef, parse_post_url, post_context_from_api
@@ -110,7 +110,7 @@ def handle_mentions(tumblr, brain, state: State, cfg: Config, now: int) -> RunSt
 def _process_mention(tumblr, brain, state, cfg, now, notification, stats) -> bool:
     """Returns True if the notification should be marked handled."""
     target = mention_target(notification)
-    if target is None or target.tagger == cfg.blog_name:
+    if target is None or is_own_blog(target.tagger, cfg):
         stats.skipped += 1
         return True
     if not state.blog_allowed(target.tagger, cfg.per_blog_limit):
@@ -140,7 +140,7 @@ def _process_mention(tumblr, brain, state, cfg, now, notification, stats) -> boo
         stats=stats,
         now=now,
         tagger=target.tagger,
-        tagger_is_author=(target.tagger == ctx.blog_name),
+        tagger_is_author=(target.tagger.lower() == ctx.blog_name.lower()),
         reply_text=target.reply_text,
         mention=mention,
     )

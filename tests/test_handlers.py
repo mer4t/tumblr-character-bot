@@ -323,3 +323,21 @@ def test_like_without_timestamp_skipped_and_cursor_not_moved_back():
     stats = handle_likes(t, FakeBrain(), s, cfg(), NOW)
     assert stats.skipped == 2 and stats.published == 1
     assert s.likes_since == SINCE + 50
+
+
+def test_own_blog_mention_skipped_case_insensitive():
+    s = mstate()
+    b = FakeBrain()
+    t = FakeTumblr(notifications=[notif(1, tagger="OwnBlog")])
+    stats = handle_mentions(t, b, s, cfg(), NOW)
+    assert stats.skipped == 1 and t.reblogs == [] and b.calls == []
+
+
+def test_tagger_is_author_case_insensitive():
+    s = mstate()
+    b = FakeBrain()
+    n = {"id": 1, "type": "mention_in_reply", "timestamp": SINCE + 1,
+         "from_tumblelog_name": "MossyFern", "target_tumblelog_name": "mossyfern",
+         "target_post_id": "5", "reply_text": "hi"}
+    handle_mentions(FakeTumblr(notifications=[n]), b, s, cfg(), NOW)
+    assert b.calls[0][1]["tagger_is_author"] is True

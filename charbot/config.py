@@ -57,12 +57,22 @@ def _persona(env: Mapping[str, str]) -> str:
         raise ConfigError(f"persona file could not be read (from PERSONA_FILE or {DEFAULT_PERSONA_FILE})") from None
 
 
+def normalise_blog_name(raw: str) -> str:
+    name = raw.strip().lower()
+    if name.endswith(".tumblr.com"):
+        name = name[: -len(".tumblr.com")]
+    return name
+
+
 def load_config(env: Mapping[str, str] | None = None) -> Config:
     env = os.environ if env is None else env
     missing = [var for var in _REQUIRED.values() if not env.get(var)]
     if missing:
         raise ConfigError("missing required environment variables: " + ", ".join(missing))
     values = {field: env[var] for field, var in _REQUIRED.items()}
+    values["blog_name"] = normalise_blog_name(values["blog_name"])
+    if not values["blog_name"]:
+        raise ConfigError("TUMBLR_BLOG is empty")
     return Config(
         **values,
         persona=_persona(env),
