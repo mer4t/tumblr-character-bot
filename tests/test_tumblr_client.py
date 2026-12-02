@@ -123,3 +123,33 @@ def test_get_post_plain_and_wrapped(client):
 def test_blog_info(client):
     responses.add(responses.GET, f"{BASE}/blog/b/info", json=ok({"blog": {"name": "b", "uuid": "t:b"}}))
     assert client.blog_info("b")["uuid"] == "t:b"
+
+
+@responses.activate
+def test_network_error_becomes_status_zero(client):
+    import requests
+
+    responses.add(
+        responses.POST, f"{BASE}/blog/ownblog/posts",
+        body=requests.ConnectionError("secret-detail"),
+    )
+    with pytest.raises(TumblrError) as ei:
+        client.create_draft_note("x")
+    assert ei.value.status == 0
+    assert "secret-detail" not in str(ei.value)
+    assert ei.value.__cause__ is None and ei.value.__suppress_context__
+
+
+@responses.activate
+@pytest.mark.parametrize("body", [ok({}), ok([]), ok(None)])
+def test_create_without_id_returns_empty(client, body):
+    responses.add(responses.POST, f"{BASE}/blog/ownblog/posts", json=body, status=201)
+    assert client.create_draft_note("x") == ""
+
+
+@responses.activate
+def test_list_endpoints_tolerate_odd_shapes(client):
+    responses.add(responses.GET, f"{BASE}/blog/ownblog/notifications", json=ok([]))
+    responses.add(responses.GET, f"{BASE}/user/likes", json=ok({"liked_posts": "nope"}))
+    assert client.notifications(["mention_in_post"]) == []
+    assert client.likes(None) == []

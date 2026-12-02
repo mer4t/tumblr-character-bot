@@ -21,6 +21,11 @@ class TumblrError(Exception):
         self.subcode = subcode
 
 
+def _list(resp: Any, field: str) -> list:
+    value = resp.get(field) if isinstance(resp, dict) else None
+    return list(value) if isinstance(value, list) else []
+
+
 class TumblrClient:
     def __init__(self, cfg: Config, session: requests.Session | None = None):
         self._blog = cfg.blog_name
@@ -29,14 +34,18 @@ class TumblrClient:
         )
 
     def _request(self, method: str, path: str, *, params=None, json=None) -> Any:
-        resp = self._session.request(
-            method,
-            f"{BASE_URL}{path}",
-            params=params,
-            json=json,
-            headers={"User-Agent": USER_AGENT},
-            timeout=TIMEOUT,
-        )
+        try:
+            resp = self._session.request(
+                method,
+                f"{BASE_URL}{path}",
+                params=params,
+                json=json,
+                headers={"User-Agent": USER_AGENT},
+                timeout=TIMEOUT,
+            )
+        except requests.RequestException:
+            # Status 0 = no usable response. The original message may hold URLs; drop it.
+            raise TumblrError(0) from None
         try:
             data = resp.json()
         except ValueError:
@@ -61,12 +70,12 @@ class TumblrClient:
             f"/blog/{self._blog}/notifications",
             params={"types[]": types, "rollups": "false"},
         )
-        return list((resp or {}).get("notifications", []))
+        return _list(resp, "notifications")
 
     def likes(self, after: int | None) -> list[dict]:
         params = {"after": after} if after is not None else None
         resp = self._request("GET", "/user/likes", params=params)
-        return list((resp or {}).get("liked_posts", []))
+        return _list(resp, "liked_posts")
 
     def get_post(self, blog: str, post_id: str) -> dict:
         resp = self._request("GET", f"/blog/{blog}/posts/{post_id}", params={"post_format": "npf"})
@@ -80,7 +89,8 @@ class TumblrClient:
 
     def _create(self, body: dict) -> str:
         resp = self._request("POST", f"/blog/{self._blog}/posts", json=body)
-        return str(resp["id"])
+        post_id = resp.get("id") if isinstance(resp, dict) else None
+        return "" if post_id is None else str(post_id)
 
     def reblog(self, parent: PostContext, content: list[dict], state: str) -> str:
         return self._create(

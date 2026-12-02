@@ -50,3 +50,29 @@ def test_numeric_id_fallback():
     assert ctx.post_id == "42"
     assert ctx.blog_uuid == "t:b"
     assert ctx.text == ""
+
+
+def test_post_context_tolerates_malformed_parts():
+    post = {
+        "id_string": "5",
+        "blog_name": "b",
+        "blog": "not-a-dict",
+        "content": [{"type": "text", "text": "ok"}, "junk", None, {"type": "text", "text": 7}],
+        "trail": ["junk", {"blog": {"name": "t"}, "content": "not-a-list"},
+                  {"blog": {"name": "u"}, "content": [{"type": "text", "text": "trail"}]}],
+        "tags": "notalist",
+    }
+    ctx = post_context_from_api(post)
+    assert ctx.text == "u: trail\nb: ok"
+    assert ctx.tags == []
+    assert ctx.blog_name == "b" and ctx.post_id == "5"
+
+
+def test_post_context_non_list_content_and_trail():
+    ctx = post_context_from_api({"id": 3, "blog_name": "b", "content": {"x": 1}, "trail": 5})
+    assert ctx.text == "" and ctx.post_id == "3"
+
+
+def test_post_context_rejects_non_dict_post():
+    with pytest.raises(TypeError):
+        post_context_from_api([])
