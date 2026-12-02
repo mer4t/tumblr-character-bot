@@ -44,7 +44,7 @@ Bu depo, bir Tumblr blogunu bir karakter gibi yöneten küçük bir bottur. Kara
    ```
 
    Komut bir yetki adresi yazdırır. Adresi tarayıcıda açıp izin ver. Tarayıcı `http://localhost/...` adresine yönlenecek ve sayfa açılmayacak, bu normal. Adres çubuğundaki tam adresi kopyalayıp komuta yapıştır. Komut `TUMBLR_OAUTH_TOKEN` ve `TUMBLR_OAUTH_SECRET` değerlerini yazdırır. Bu komut yalnızca kendi bilgisayarında çalışır, Actions içinde reddedilir.
-4. **Gemini API anahtarı al (ücretsiz).** <https://aistudio.google.com/> adresine Google hesabınla gir ve *Get API key* bölümünden bir API anahtarı oluştur. Kredi kartı gerekmez; bot varsayılan olarak Gemini'nin ücretsiz katmanını kullanır. Dürüst olmak gerekirse: ücretsiz katmanda Google, gönderilen istemleri ve yanıtları ürünlerini geliştirmek için kullanabilir, ve ücretsiz katman sınırları zaman zaman değişir; güncel sınırları AI Studio'dan kontrol et. Claude kullanmak istersen aşağıdaki *Claude'a geçmek* bölümüne bak.
+4. **Gemini API anahtarı al (ücretsiz).** <https://aistudio.google.com/> adresine Google hesabınla gir ve *Get API key* bölümünden bir API anahtarı oluştur. Kredi kartı gerekmez; bot varsayılan olarak Gemini'nin ücretsiz katmanını kullanır. Dürüst olmak gerekirse: ücretsiz katmanda Google, gönderilen istemleri ve yanıtları ürünlerini geliştirmek için kullanabilir, ve ücretsiz katman sınırları zaman zaman değişir; güncel sınırları AI Studio'dan kontrol et. AI Studio'da ya da anahtarın bağlı olduğu Google Cloud projesinde faturalandırmayı (billing) açma: faturalandırması açık bir projede Gemini çağrıları ücretli olur. Claude kullanmak istersen aşağıdaki *Claude'a geçmek* bölümüne bak.
 5. **Kişiliği yaz.** `persona.example.md` dosyasını örnek alıp kendi karakterini yaz (kim olduğu, nasıl konuştuğu, neye takıldığı, neye yumuşadığı, kimlik sorusuna cevabı, örnek tepkiler). Kişiliği depoya koyma. Yerelde denemek için `persona.local.md` adıyla kaydedebilirsin (`.gitignore` içinde, ve `PERSONA_FILE=persona.local.md` ile okunur). Actions için dosyanın tüm içeriğini `PERSONA` secret'ına yapıştır.
 6. **Secrets ekle.** Repo ayarlarında *Settings → Secrets and variables → Actions* bölümüne şunları ekle:
 
@@ -68,7 +68,7 @@ Belirli bir gönderiye elle tepki verdirmek için: *Actions* sekmesinde **link**
 
 ## Günlük sınırlar
 
-Varsayılanlar: günde en fazla 30 yayın, aynı bloga günde en fazla 3 yayın. Tumblr'ın kendi günlük sınırına ulaşılırsa o çalışma durur. Kendi günlük sınırın dolunca o günün kalan etiketlemeleri atlanır (ertesi güne kalmaz), beğeniler ertesi güne bekler. Dil modeli çağrıları da sınırlıdır: günde en fazla `3 × DAILY_LIMIT` çağrı, aynı kişinin etiketlemeleri için günde en fazla `2 × PER_BLOG_LIMIT` çağrı. Başarısız bir öğe en fazla 3 kez denenir. Modelin kotası ya da hız sınırı dolarsa (HTTP 429) o çalışmada başka model çağrısı yapılmaz; kalan öğeler bir sonraki çalışmada tekrar denenir. İstersen şu değerleri *Settings → Secrets and variables → Actions → Variables* bölümüne ekleyerek değiştirebilirsin (hepsi isteğe bağlı):
+Varsayılanlar: günde en fazla 30 yayın, aynı bloga günde en fazla 3 yayın. Tumblr'ın kendi günlük sınırına ulaşılırsa o çalışma durur. Kendi günlük sınırın dolunca o günün kalan etiketlemeleri atlanır (ertesi güne kalmaz), beğeniler ertesi güne bekler. Dil modeli çağrıları da sınırlıdır: günde en fazla `3 × DAILY_LIMIT` çağrı, aynı kişinin etiketlemeleri için günde en fazla `2 × PER_BLOG_LIMIT` çağrı. Başarısız bir öğe en fazla 3 kez denenir. Modelin kotası ya da hız sınırı dolarsa (HTTP 429) ya da API anahtarı veya model reddedilirse o çalışmada başka model çağrısı yapılmaz; öğeler atlanmaz, bu çağrılar sınırlardan düşülmez ve bir sonraki çalışmada tekrar denenir. İstersen şu değerleri *Settings → Secrets and variables → Actions → Variables* bölümüne ekleyerek değiştirebilirsin (hepsi isteğe bağlı):
 
 | Variable | Anlamı | Varsayılan |
 | --- | --- | --- |
@@ -86,6 +86,8 @@ Bot varsayılan olarak ücretsiz Gemini ile çalışır. Claude kullanmak isters
 3. Aynı yerde *Variables* sekmesinde `PROVIDER` değişkenini `claude` olarak ekle. Gemini'ye dönmek için bu değişkeni sil (ya da `gemini` yap).
 
 `MODEL` değişkenini ayarladıysan, sağlayıcıyı değiştirince onu da güncelle ya da sil.
+
+**Eski kurulumlar:** botu daha önce yalnızca `ANTHROPIC_API_KEY` ile kurduysan, ya `GEMINI_API_KEY` secret'ını ekle ya da `PROVIDER` değişkenini `claude` yap; ikisi de yoksa bot `config error` ile durur.
 
 ## Testler
 
