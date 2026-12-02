@@ -12,6 +12,9 @@ from .tumblr_client import TumblrError
 
 MENTION_TYPES = ["mention_in_post", "mention_in_reply"]
 _DAILY_LIMIT_SUBCODE = 8023
+# Must match State.prune's default max_age_days: handled keys older than this are
+# forgotten, so older notifications must be ignored or they could be answered twice.
+HANDLED_WINDOW_DAYS = 30
 
 
 @dataclass(frozen=True)
@@ -80,11 +83,17 @@ def handle_mentions(tumblr, brain, state: State, cfg: Config, now: int) -> RunSt
         stats.errors += 1
         return stats
 
-    notifications = sorted(notifications, key=lambda n: n.get("timestamp") or 0)
-    for notification in notifications:
-        if (notification.get("timestamp") or 0) < state.notifications_since:
+    valid = []
+    for n in notifications:
+        if n.get("id") is None or not isinstance(n.get("timestamp"), int):
+            stats.skipped += 1
+        else:
+            valid.append(n)
+    cutoff = max(state.notifications_since, now - HANDLED_WINDOW_DAYS * 86400)
+    for notification in sorted(valid, key=lambda n: n["timestamp"]):
+        if notification["timestamp"] < cutoff:
             continue
-        notif_key = state.key("notif", str(notification.get("id")))
+        notif_key = state.key("notif", str(notification["id"]))
         if state.is_handled(notif_key):
             continue
         stats.seen += 1
@@ -148,12 +157,14 @@ def handle_likes(tumblr, brain, state: State, cfg: Config, now: int) -> RunStats
         stats.errors += 1
         return stats
 
-    likes = sorted(likes, key=lambda p: p.get("liked_timestamp") or 0)
+    valid = []
     for like in likes:
-        ts = like.get("liked_timestamp")
-        if not isinstance(ts, int):
-            stats.errors += 1
-            return stats
+        if isinstance(like.get("liked_timestamp"), int):
+            valid.append(like)
+        else:
+            stats.skipped += 1
+    for like in sorted(valid, key=lambda p: p["liked_timestamp"]):
+        ts = like["liked_timestamp"]
         if ts <= state.likes_since:
             continue
         stats.seen += 1

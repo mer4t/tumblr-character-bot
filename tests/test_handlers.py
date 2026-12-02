@@ -283,3 +283,43 @@ def test_link_creates_draft_reblog():
     t = FakeTumblr()
     stats = handle_link("https://www.tumblr.com/mossyfern/4242", t, FakeBrain(), mstate(), cfg(), NOW)
     assert stats.drafted == 1 and t.reblogs[0][2] == "draft"
+
+
+def test_notification_older_than_dedup_window_ignored():
+    s = State(secret="s", notifications_since=1)
+    b = FakeBrain()
+    t = FakeTumblr(notifications=[notif(1, ts=NOW - 31 * 86400)])
+    stats = handle_mentions(t, b, s, cfg(), NOW)
+    assert stats.seen == 0 and t.reblogs == [] and b.calls == []
+    assert s.handled == {}
+
+
+def test_notification_without_id_or_timestamp_skipped_and_run_continues():
+    s = mstate()
+    bad = [{"type": "mention_in_post", "timestamp": SINCE + 1, "from_tumblelog_name": "a",
+            "post_id": "1"},
+           {"id": 7, "type": "mention_in_post", "from_tumblelog_name": "a", "post_id": "1"}]
+    t = FakeTumblr(notifications=bad + [notif(3)])
+    stats = handle_mentions(t, FakeBrain(), s, cfg(), NOW)
+    assert stats.skipped == 2 and stats.published == 1
+    assert len(s.handled) == 2
+
+
+def test_notifications_processed_oldest_first():
+    s = mstate()
+    t = FakeTumblr(notifications=[notif(3, ts=SINCE + 3), notif(2, ts=SINCE + 2),
+                                  notif(1, ts=SINCE + 1)])
+    handle_mentions(t, FakeBrain(), s, cfg(), NOW)
+    assert [r[0].post_id for r in t.reblogs] == ["1001", "1002", "1003"]
+
+
+def test_like_without_timestamp_skipped_and_cursor_not_moved_back():
+    s = State(secret="s", likes_since=SINCE)
+    bad = make_post("mossyfern", "5")
+    bad["liked_timestamp"] = "oops"
+    good = make_post("quietpond", "6")
+    good["liked_timestamp"] = SINCE + 50
+    t = FakeTumblr(likes=[bad, make_post("x", "7"), good])
+    stats = handle_likes(t, FakeBrain(), s, cfg(), NOW)
+    assert stats.skipped == 2 and stats.published == 1
+    assert s.likes_since == SINCE + 50
