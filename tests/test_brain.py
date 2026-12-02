@@ -137,3 +137,11 @@ def test_untrusted_content_is_delimited():
     assert "Caller is the post's author: no" in header
     assert "Caller is the post's author: yes" not in header
     assert user.index("<reply_text>") < start
+
+
+def test_rules_say_reply_mention_is_added_automatically():
+    c = FakeClient(_resp('{"action":"skip","comment":"","reason":"r"}'))
+    _decide(c)
+    system = c.calls[0]["system"]
+    assert "added automatically" in system
+    assert "address the person who wrote the reply by @name" not in system
