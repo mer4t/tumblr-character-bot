@@ -43,10 +43,8 @@ _CLOSING_TAG = re.compile(r"<\s*/\s*(post_text|tags|reply_text)", re.IGNORECASE)
 
 def _wrap(tag: str, content: str) -> str:
     # Neutralise closing tags so untrusted content cannot escape its block.
-    safe = _CLOSING_TAG.sub(lambda m: f"<\/{m.group(1)}", content)
-    return f"<{tag}>
-{safe}
-</{tag}>"
+    safe = _CLOSING_TAG.sub(lambda m: "<\\/" + m.group(1), content)
+    return f"<{tag}>\n{safe}\n</{tag}>"
 
 
 def _user_message(
@@ -68,9 +66,7 @@ def _user_message(
         lines.append(_wrap("reply_text", reply_text))
     lines.append(_wrap("post_text", ctx.text))
     lines.append(_wrap("tags", ", ".join(ctx.tags) if ctx.tags else "(none)"))
-    return "
-
-".join(lines)
+    return "\n\n".join(lines)
 
 
 class Brain:
