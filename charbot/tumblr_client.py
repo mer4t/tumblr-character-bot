@@ -1,0 +1,97 @@
+"""Thin Tumblr API client. Prints nothing; errors carry only status codes."""
+from __future__ import annotations
+
+from typing import Any
+
+import requests
+from requests_oauthlib import OAuth1Session
+
+from charbot.config import Config
+from charbot.posts import PostContext
+
+BASE_URL = "https://api.tumblr.com/v2"
+USER_AGENT = "tumblr-character-bot/1.0"
+TIMEOUT = 30
+
+
+class TumblrError(Exception):
+    def __init__(self, status: int, subcode: int | None = None):
+        super().__init__(f"tumblr error status={status} subcode={subcode}")
+        self.status = status
+        self.subcode = subcode
+
+
+class TumblrClient:
+    def __init__(self, cfg: Config, session: requests.Session | None = None):
+        self._blog = cfg.blog_name
+        self._session = session or OAuth1Session(
+            cfg.consumer_key, cfg.consumer_secret, cfg.oauth_token, cfg.oauth_secret
+        )
+
+    def _request(self, method: str, path: str, *, params=None, json=None) -> Any:
+        resp = self._session.request(
+            method,
+            f"{BASE_URL}{path}",
+            params=params,
+            json=json,
+            headers={"User-Agent": USER_AGENT},
+            timeout=TIMEOUT,
+        )
+        try:
+            data = resp.json()
+        except ValueError:
+            data = None
+        if not isinstance(data, dict):
+            data = {}
+        meta = data.get("meta") if isinstance(data.get("meta"), dict) else {}
+        meta_status = meta.get("status") if isinstance(meta.get("status"), int) else 0
+        if resp.status_code >= 400 or meta_status >= 400:
+            status = resp.status_code if resp.status_code >= 400 else meta_status
+            subcode = None
+            errors = data.get("errors")
+            if isinstance(errors, list) and errors and isinstance(errors[0], dict):
+                code = errors[0].get("code")
+                subcode = code if isinstance(code, int) else None
+            raise TumblrError(status, subcode)
+        return data.get("response")
+
+    def notifications(self, types: list[str]) -> list[dict]:
+        resp = self._request(
+            "GET",
+            f"/blog/{self._blog}/notifications",
+            params={"types[]": types, "rollups": "false"},
+        )
+        return list((resp or {}).get("notifications", []))
+
+    def likes(self, after: int | None) -> list[dict]:
+        params = {"after": after} if after is not None else None
+        resp = self._request("GET", "/user/likes", params=params)
+        return list((resp or {}).get("liked_posts", []))
+
+    def get_post(self, blog: str, post_id: str) -> dict:
+        resp = self._request("GET", f"/blog/{blog}/posts/{post_id}", params={"post_format": "npf"})
+        if isinstance(resp, dict) and isinstance(resp.get("post"), dict):
+            return resp["post"]
+        return resp
+
+    def blog_info(self, blog: str) -> dict:
+        resp = self._request("GET", f"/blog/{blog}/info")
+        return resp["blog"]
+
+    def _create(self, body: dict) -> str:
+        resp = self._request("POST", f"/blog/{self._blog}/posts", json=body)
+        return str(resp["id"])
+
+    def reblog(self, parent: PostContext, content: list[dict], state: str) -> str:
+        return self._create(
+            {
+                "parent_tumblelog_uuid": parent.blog_uuid,
+                "parent_post_id": parent.post_id,
+                "reblog_key": parent.reblog_key,
+                "content": content,
+                "state": state,
+            }
+        )
+
+    def create_draft_note(self, text: str) -> str:
+        return self._create({"content": [{"type": "text", "text": text}], "state": "draft"})

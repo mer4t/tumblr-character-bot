@@ -1,0 +1,30 @@
+{
+  "id_string": "777000222",
+  "blog": {"name": "lastblog", "uuid": "t:lastuuid"},
+  "tumblelog_uuid": "t:lastuuid",
+  "reblog_key": "rk_trail",
+  "tags": ["art"],
+  "content": [
+    {"type": "text", "text": "so true"}
+  ],
+  "trail": [
+    {
+      "post": {"id": "111"},
+      "blog": {"name": "firstblog", "uuid": "t:firstuuid"},
+      "content": [
+        {"type": "text", "text": "look at my drawing"},
+        {"type": "image", "media": [{"url": "https://example.com/a.png", "width": 10, "height": 10}], "alt_text": "a red fox"}
+      ],
+      "layout": []
+    },
+    {
+      "post": {"id": "222"},
+      "blog": {"name": "midblog", "uuid": "t:miduuid"},
+      "content": [
+        {"type": "image", "media": [{"url": "https://example.com/b.png"}]},
+        {"type": "text", "text": "wow"}
+      ],
+      "layout": []
+    }
+  ]
+}

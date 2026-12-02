@@ -1,0 +1,12 @@
+{
+  "id_string": "555000111",
+  "blog_name": "plainblog",
+  "tumblelog_uuid": "t:plainuuid",
+  "reblog_key": "rk_plain",
+  "tags": ["cats", "morning"],
+  "content": [
+    {"type": "text", "text": "good morning everyone"},
+    {"type": "text", "text": "tea is ready"}
+  ],
+  "trail": []
+}

@@ -1,0 +1,125 @@
+import json
+
+import pytest
+import responses
+
+from charbot.config import Config
+from charbot.posts import PostContext
+from charbot.tumblr_client import TumblrClient, TumblrError
+
+BASE = "https://api.tumblr.com/v2"
+
+
+@pytest.fixture
+def client():
+    cfg = Config(
+        blog_name="ownblog",
+        consumer_key="ck",
+        consumer_secret="cs",
+        oauth_token="ot",
+        oauth_secret="os",
+        persona="p",
+    )
+    return TumblrClient(cfg)
+
+
+def ok(response):
+    return {"meta": {"status": 200, "msg": "OK"}, "response": response}
+
+
+@responses.activate
+def test_reblog_posts_expected_json(client):
+    responses.add(responses.POST, f"{BASE}/blog/ownblog/posts", json=ok({"id": "999"}), status=201)
+    parent = PostContext("pb", "t:pu", "123", "rk", "pb: hi", [], False)
+    content = [{"type": "text", "text": "hey"}]
+    assert client.reblog(parent, content, "published") == "999"
+    req = responses.calls[0].request
+    ua = req.headers["User-Agent"]
+    assert (ua.decode() if isinstance(ua, bytes) else ua) == "tumblr-character-bot/1.0"
+    body = json.loads(req.body)
+    assert body["parent_tumblelog_uuid"] == "t:pu"
+    assert body["parent_post_id"] == "123"
+    assert body["reblog_key"] == "rk"
+    assert body["content"] == content
+    assert body["state"] == "published"
+
+
+@responses.activate
+def test_create_draft_note(client):
+    responses.add(responses.POST, f"{BASE}/blog/ownblog/posts", json=ok({"id": 7}), status=201)
+    assert client.create_draft_note("note") == "7"
+    body = json.loads(responses.calls[0].request.body)
+    assert body == {"content": [{"type": "text", "text": "note"}], "state": "draft"}
+
+
+@responses.activate
+def test_error_raises_tumblr_error_with_subcode(client):
+    responses.add(
+        responses.POST,
+        f"{BASE}/blog/ownblog/posts",
+        json={"meta": {"status": 403, "msg": "Forbidden"}, "response": [], "errors": [{"code": 8023}]},
+        status=403,
+    )
+    with pytest.raises(TumblrError) as ei:
+        client.create_draft_note("x")
+    assert ei.value.status == 403
+    assert ei.value.subcode == 8023
+
+
+@responses.activate
+def test_meta_status_error_with_http_200(client):
+    responses.add(
+        responses.GET,
+        f"{BASE}/blog/b/info",
+        json={"meta": {"status": 404, "msg": "Not Found"}, "response": []},
+        status=200,
+    )
+    with pytest.raises(TumblrError) as ei:
+        client.blog_info("b")
+    assert ei.value.status == 404
+    assert ei.value.subcode is None
+
+
+@responses.activate
+def test_non_json_error(client):
+    responses.add(responses.GET, f"{BASE}/blog/b/info", body="<html>", status=502)
+    with pytest.raises(TumblrError) as ei:
+        client.blog_info("b")
+    assert ei.value.status == 502
+
+
+@responses.activate
+def test_notifications_passes_types(client):
+    responses.add(
+        responses.GET, f"{BASE}/blog/ownblog/notifications", json=ok({"notifications": [{"id": 1}]})
+    )
+    out = client.notifications(["mention_in_post", "mention_in_reply"])
+    assert out == [{"id": 1}]
+    url = responses.calls[0].request.url
+    assert "types%5B%5D=mention_in_post" in url or "types[]=mention_in_post" in url
+    assert "types%5B%5D=mention_in_reply" in url or "types[]=mention_in_reply" in url
+    assert "rollups=false" in url
+
+
+@responses.activate
+def test_likes_with_after(client):
+    responses.add(responses.GET, f"{BASE}/user/likes", json=ok({"liked_posts": [{"id": 2}], "liked_count": 1}))
+    assert client.likes(100) == [{"id": 2}]
+    assert "after=100" in responses.calls[0].request.url
+    client.likes(None)
+    assert "after" not in responses.calls[1].request.url
+
+
+@responses.activate
+def test_get_post_plain_and_wrapped(client):
+    responses.add(responses.GET, f"{BASE}/blog/b/posts/5", json=ok({"id_string": "5"}))
+    assert client.get_post("b", "5") == {"id_string": "5"}
+    assert "post_format=npf" in responses.calls[0].request.url
+    responses.add(responses.GET, f"{BASE}/blog/b/posts/6", json=ok({"post": {"id_string": "6"}}))
+    assert client.get_post("b", "6") == {"id_string": "6"}
+
+
+@responses.activate
+def test_blog_info(client):
+    responses.add(responses.GET, f"{BASE}/blog/b/info", json=ok({"blog": {"name": "b", "uuid": "t:b"}}))
+    assert client.blog_info("b")["uuid"] == "t:b"
