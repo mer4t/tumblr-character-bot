@@ -68,7 +68,7 @@ Belirli bir gönderiye elle tepki verdirmek için: *Actions* sekmesinde **link**
 
 ## Günlük sınırlar
 
-Varsayılanlar: günde en fazla 30 yayın, aynı bloga günde en fazla 3 yayın. Tumblr'ın kendi günlük sınırına ulaşılırsa o çalışma durur. İstersen şu değerleri *Settings → Secrets and variables → Actions → Variables* bölümüne ekleyerek değiştirebilirsin (hepsi isteğe bağlı):
+Varsayılanlar: günde en fazla 30 yayın, aynı bloga günde en fazla 3 yayın. Tumblr'ın kendi günlük sınırına ulaşılırsa o çalışma durur. Kendi günlük sınırın dolunca o günün kalan etiketlemeleri atlanır (ertesi güne kalmaz), beğeniler ertesi güne bekler. Claude çağrıları da sınırlıdır: günde en fazla `3 × DAILY_LIMIT` çağrı, aynı kişinin etiketlemeleri için günde en fazla `2 × PER_BLOG_LIMIT` çağrı. Başarısız bir öğe en fazla 3 kez denenir. İstersen şu değerleri *Settings → Secrets and variables → Actions → Variables* bölümüne ekleyerek değiştirebilirsin (hepsi isteğe bağlı):
 
 | Variable | Anlamı | Varsayılan |
 | --- | --- | --- |
