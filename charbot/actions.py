@@ -13,7 +13,7 @@ from .state import State
 from .tumblr_client import TumblrError
 
 _MENTION_TRIGGERS = ("mention_post", "mention_reply")
-_DAILY_LIMIT_SUBCODE = 8023
+DAILY_LIMIT_SUBCODE = 8023
 
 
 @dataclass
@@ -37,7 +37,54 @@ def is_own_blog(name: str | None, cfg: Config) -> bool:
 
 
 class StopRun(Exception):
-    """Tumblr's daily limit (403/8023) or our own daily limit was reached."""
+    """Stop acting for this run: Tumblr's daily limit (403/8023) or our own cap."""
+
+
+class OwnDailyLimit(StopRun):
+    """Our own daily publish cap or Claude call budget is used up (not Tumblr's)."""
+
+
+# Claude calls per day, as a multiple of the publish limits. Skips and drafts also cost
+# a call, so these bound API spend even when little gets published.
+CLAUDE_BUDGET_FACTOR = 3
+TAGGER_BUDGET_FACTOR = 2
+
+
+def _post_url(ctx: PostContext) -> str:
+    return f"https://www.tumblr.com/{ctx.blog_name}/{ctx.post_id}"
+
+
+def _submit(send, *, state: State, stats: RunStats, post_key: str, now: int,
+            outcome: str, charge: bool = False, charge_blog: str | None = None) -> bool:
+    """Send one POST to Tumblr and record the result.
+
+    Once the request may have reached Tumblr, the post is marked handled even on
+    failure: a missed reply is better than a duplicate. A publish is charged against
+    the daily counters before sending and refunded only when Tumblr clearly said no.
+    """
+    if charge:
+        state.record_publish(charge_blog)
+    try:
+        send()
+    except TumblrError as e:
+        rejected = 400 <= e.status < 500
+        if rejected and charge:
+            state.refund_publish(charge_blog)
+        if e.status == 403 and e.subcode == DAILY_LIMIT_SUBCODE:
+            raise StopRun from e
+        if e.status in (400, 403, 404):
+            stats.skipped += 1
+        elif rejected:
+            stats.errors += 1  # rejected outright, so retrying cannot double post
+            return False
+        else:
+            stats.errors += 1  # status 0 / 5xx: the post may exist
+    except Exception:  # noqa: BLE001 - e.g. unparseable 2xx body: the post may exist
+        stats.errors += 1
+    else:
+        setattr(stats, outcome, getattr(stats, outcome) + 1)
+    state.mark_handled(post_key, now)
+    return True
 
 
 def act(
@@ -57,16 +104,25 @@ def act(
 ) -> bool:
     """Returns True if the post is now marked handled, False if left for retry."""
     post_key = state.key("post", ctx.blog_name, ctx.post_id)
+    submit = dict(state=state, stats=stats, post_key=post_key, now=now)
     if state.is_handled(post_key):
+        if trigger == "link":
+            note = f"yorum yazılmadı (already handled): {_post_url(ctx)}"
+            return _submit(lambda: tumblr.create_draft_note(note), outcome="drafted", **submit)
         stats.skipped += 1
         return True
     if is_own_blog(ctx.blog_name, cfg):
         stats.skipped += 1
         state.mark_handled(post_key, now)
         return True
-    if trigger != "link" and not state.can_publish(cfg.daily_limit):
-        raise StopRun
+    if trigger != "link" and not (
+        state.can_publish(cfg.daily_limit)
+        and state.claude_budget_left(CLAUDE_BUDGET_FACTOR * cfg.daily_limit)
+    ):
+        raise OwnDailyLimit
 
+    charge_blog = tagger if trigger in _MENTION_TRIGGERS else None
+    state.record_claude_call(charge_blog)
     try:
         decision = brain.decide(
             ctx,
@@ -75,33 +131,24 @@ def act(
             tagger_is_author=tagger_is_author,
             reply_text=reply_text,
         )
-        if decision.action == "skip":
-            if trigger == "link":
-                url = f"https://www.tumblr.com/{ctx.blog_name}/{ctx.post_id}"
-                tumblr.create_draft_note(f"yorum yazılmadı ({decision.reason}): {url}")
-                stats.drafted += 1
-            else:
-                stats.skipped += 1
-        else:
-            content = build_comment_content(decision.comment, mention)
-            publish = decision.action == "reply" and trigger != "link"
-            tumblr.reblog(ctx, content, "published" if publish else "draft")
-            if publish:
-                state.record_publish(tagger if trigger in _MENTION_TRIGGERS else None)
-                stats.published += 1
-            else:
-                stats.drafted += 1
-    except TumblrError as e:
-        if e.status == 403 and e.subcode == _DAILY_LIMIT_SUBCODE:
-            raise StopRun from e
-        if e.status in (400, 403, 404):
-            stats.skipped += 1
-        else:
-            stats.errors += 1
-            return False
-    except (anthropic.APIError, KeyError, TypeError):
+    except anthropic.APIError:
         stats.errors += 1
         return False
 
-    state.mark_handled(post_key, now)
-    return True
+    if decision.action == "skip":
+        if trigger == "link":
+            note = f"yorum yazılmadı ({decision.reason}): {_post_url(ctx)}"
+            return _submit(lambda: tumblr.create_draft_note(note), outcome="drafted", **submit)
+        stats.skipped += 1
+        state.mark_handled(post_key, now)
+        return True
+
+    content = build_comment_content(decision.comment, mention)
+    publish = decision.action == "reply" and trigger != "link"
+    return _submit(
+        lambda: tumblr.reblog(ctx, content, "published" if publish else "draft"),
+        outcome="published" if publish else "drafted",
+        charge=publish,
+        charge_blog=charge_blog,
+        **submit,
+    )

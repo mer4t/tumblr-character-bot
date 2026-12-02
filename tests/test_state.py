@@ -87,3 +87,66 @@ def test_load_empty_object(tmp_path):
     path = tmp_path / "state.json"
     path.write_text("{}", encoding="utf-8")
     assert load_state(path, SECRET) == State()
+
+
+def test_refund_publish_undoes_record():
+    s = State(secret=SECRET)
+    s.record_publish("a")
+    s.record_publish(None)
+    s.refund_publish("a")
+    assert s.published_today == 1
+    assert s.per_blog_today == {}
+    s.refund_publish(None)
+    s.refund_publish(None)
+    assert s.published_today == 0
+
+
+def test_failure_counter_and_handled_clears_it():
+    s = State(secret=SECRET)
+    assert s.record_failure("k") == 1
+    assert s.record_failure("k") == 2
+    s.mark_handled("k", 10)
+    assert s.attempts == {}
+    assert s.record_failure("k2") == 1
+
+
+def test_claude_budget_counters():
+    s = State(secret=SECRET)
+    s.record_claude_call("a")
+    s.record_claude_call(None)
+    assert s.claude_calls_today == 2
+    assert s.claude_budget_left(3)
+    assert not s.claude_budget_left(2)
+    assert s.tagger_budget_left("a", 2)
+    s.record_claude_call("a")
+    assert not s.tagger_budget_left("a", 2)
+    assert s.tagger_budget_left("b", 2)
+    assert s.attempts_per_blog_today == {s.key("blog", "a"): 2}
+
+
+def test_roll_day_resets_claude_counters_but_not_attempts():
+    s = State(secret=SECRET, day="2026-12-01")
+    s.record_claude_call("a")
+    s.record_failure("k")
+    s.roll_day("2026-12-02")
+    assert s.claude_calls_today == 0 and s.attempts_per_blog_today == {}
+    assert s.attempts == {"k": 1}
+
+
+def test_new_fields_roundtrip_without_plaintext(tmp_path):
+    path = tmp_path / "state.json"
+    s = State(secret=SECRET)
+    s.record_claude_call("secretblog")
+    s.record_failure(s.key("notif", "424242"))
+    save_state(s, path)
+    text = path.read_text(encoding="utf-8")
+    assert "secretblog" not in text and "424242" not in text
+    assert load_state(path, SECRET) == s
+
+
+def test_prune_drops_attempts_of_handled_keys():
+    s = State(secret=SECRET)
+    s.attempts = {"done": 2, "open": 1}
+    s.handled = {"done": 100}
+    s.prune(100)
+    assert s.attempts == {"open": 1}

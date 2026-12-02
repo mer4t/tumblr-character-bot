@@ -3,7 +3,15 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from .actions import RunStats, StopRun, act, is_own_blog
+from .actions import (
+    DAILY_LIMIT_SUBCODE,
+    TAGGER_BUDGET_FACTOR,
+    OwnDailyLimit,
+    RunStats,
+    StopRun,
+    act,
+    is_own_blog,
+)
 from .config import Config
 from .npf import Mention
 from .posts import PostRef, parse_post_url, post_context_from_api
@@ -11,7 +19,8 @@ from .state import State
 from .tumblr_client import TumblrError
 
 MENTION_TYPES = ["mention_in_post", "mention_in_reply"]
-_DAILY_LIMIT_SUBCODE = 8023
+# Failed attempts on one notification or like before it is given up (marked handled).
+MAX_ATTEMPTS = 3
 # Must match State.prune's default max_age_days: handled keys older than this are
 # forgotten, so older notifications must be ignored or they could be answered twice.
 HANDLED_WINDOW_DAYS = 30
@@ -59,7 +68,7 @@ def _guard(fn, *args):
     try:
         return fn(*args)
     except TumblrError as e:
-        if e.status == 403 and e.subcode == _DAILY_LIMIT_SUBCODE:
+        if e.status == 403 and e.subcode == DAILY_LIMIT_SUBCODE:
             raise StopRun from e
         if e.status in (400, 403, 404):
             raise _Skip from e
@@ -70,6 +79,14 @@ def _guard(fn, *args):
 
 def _context(tumblr, ref: PostRef):
     return _guard(lambda: post_context_from_api(tumblr.get_post(ref.blog, ref.post_id)))
+
+
+def _give_up_after_failure(state: State, key: str, now: int) -> bool:
+    """Count a failed attempt; after MAX_ATTEMPTS mark the item handled. True if given up."""
+    if state.record_failure(key) >= MAX_ATTEMPTS:
+        state.mark_handled(key, now)
+        return True
+    return False
 
 
 def handle_mentions(tumblr, brain, state: State, cfg: Config, now: int) -> RunStats:
@@ -85,11 +102,12 @@ def handle_mentions(tumblr, brain, state: State, cfg: Config, now: int) -> RunSt
 
     valid = []
     for n in notifications:
-        if n.get("id") is None or not isinstance(n.get("timestamp"), int):
+        if not isinstance(n, dict) or n.get("id") is None or not isinstance(n.get("timestamp"), int):
             stats.skipped += 1
         else:
             valid.append(n)
     cutoff = max(state.notifications_since, now - HANDLED_WINDOW_DAYS * 86400)
+    own_cap = False
     for notification in sorted(valid, key=lambda n: n["timestamp"]):
         if notification["timestamp"] < cutoff:
             continue
@@ -97,13 +115,27 @@ def handle_mentions(tumblr, brain, state: State, cfg: Config, now: int) -> RunSt
         if state.is_handled(notif_key):
             continue
         stats.seen += 1
+        if own_cap:
+            # Our own cap is reached: mentions are dropped, never carried to the next day.
+            stats.skipped += 1
+            state.mark_handled(notif_key, now)
+            continue
         try:
-            if not _process_mention(tumblr, brain, state, cfg, now, notification, stats):
-                continue
+            handled = _process_mention(tumblr, brain, state, cfg, now, notification, stats)
+        except OwnDailyLimit:
+            own_cap = stats.stopped = True
+            stats.skipped += 1
+            handled = True
         except StopRun:
             stats.stopped = True
             return stats
-        state.mark_handled(notif_key, now)
+        except Exception:  # noqa: BLE001 - one bad item must not end the run
+            stats.errors += 1
+            handled = False
+        if handled:
+            state.mark_handled(notif_key, now)
+        else:
+            _give_up_after_failure(state, notif_key, now)
     return stats
 
 
@@ -114,6 +146,9 @@ def _process_mention(tumblr, brain, state, cfg, now, notification, stats) -> boo
         stats.skipped += 1
         return True
     if not state.blog_allowed(target.tagger, cfg.per_blog_limit):
+        stats.skipped += 1
+        return True
+    if not state.tagger_budget_left(target.tagger, TAGGER_BUDGET_FACTOR * cfg.per_blog_limit):
         stats.skipped += 1
         return True
     try:
@@ -146,6 +181,18 @@ def _process_mention(tumblr, brain, state, cfg, now, notification, stats) -> boo
     )
 
 
+def _like_ref(like: dict) -> PostRef | None:
+    """Only the blog name and post id are taken from a like; the post is fetched fresh."""
+    blog = like.get("blog_name")
+    if not isinstance(blog, str) or not blog:
+        info = like.get("blog")
+        blog = info.get("name") if isinstance(info, dict) else None
+    post_id = like.get("id_string") or like.get("id")
+    if not isinstance(blog, str) or not blog or not isinstance(post_id, (str, int)) or post_id == "":
+        return None
+    return PostRef(blog, str(post_id))
+
+
 def handle_likes(tumblr, brain, state: State, cfg: Config, now: int) -> RunStats:
     stats = RunStats()
     if state.likes_since is None:
@@ -159,40 +206,66 @@ def handle_likes(tumblr, brain, state: State, cfg: Config, now: int) -> RunStats
 
     valid = []
     for like in likes:
-        if isinstance(like.get("liked_timestamp"), int):
+        if isinstance(like, dict) and isinstance(like.get("liked_timestamp"), int):
             valid.append(like)
         else:
             stats.skipped += 1
+    # The cursor only moves past likes that are done; once one is left for retry it
+    # stays put, but later likes are still processed (their keys stop repeats).
+    blocked = False
     for like in sorted(valid, key=lambda p: p["liked_timestamp"]):
         ts = like["liked_timestamp"]
         if ts <= state.likes_since:
             continue
-        stats.seen += 1
-        try:
-            ctx = _guard(post_context_from_api, like)
-            handled = act(
-                tumblr=tumblr,
-                brain=brain,
-                state=state,
-                cfg=cfg,
-                ctx=ctx,
-                trigger="like",
-                stats=stats,
-                now=now,
-            )
-        except StopRun:
-            stats.stopped = True
-            return stats
-        except _Skip:
-            stats.skipped += 1
+        ref = _like_ref(like)
+        like_key = state.key("like", ref.blog, ref.post_id) if ref else None
+        if like_key is not None and state.is_handled(like_key):
             handled = True
-        except _Retry:
-            stats.errors += 1
-            handled = False
+        else:
+            stats.seen += 1
+            handled = _process_like(tumblr, brain, state, cfg, now, ref, like_key, stats)
+            if handled is None:
+                return stats
         if not handled:
-            return stats
-        state.likes_since = ts
+            blocked = True
+        elif not blocked:
+            state.likes_since = ts
     return stats
+
+
+def _process_like(tumblr, brain, state, cfg, now, ref, like_key, stats) -> bool | None:
+    """True if the like is done, False if left for retry, None if the run must stop."""
+    if ref is None:
+        stats.skipped += 1
+        return True
+    try:
+        ctx = _context(tumblr, ref)
+        handled = act(
+            tumblr=tumblr,
+            brain=brain,
+            state=state,
+            cfg=cfg,
+            ctx=ctx,
+            trigger="like",
+            stats=stats,
+            now=now,
+        )
+    except StopRun:
+        stats.stopped = True
+        return None
+    except _Skip:
+        stats.skipped += 1
+        handled = True
+    except _Retry:
+        stats.errors += 1
+        handled = False
+    except Exception:  # noqa: BLE001 - one bad item must not end the run
+        stats.errors += 1
+        handled = False
+    if handled:
+        state.mark_handled(like_key, now)
+        return True
+    return _give_up_after_failure(state, like_key, now)
 
 
 def handle_link(url: str, tumblr, brain, state: State, cfg: Config, now: int) -> RunStats:
@@ -220,5 +293,7 @@ def handle_link(url: str, tumblr, brain, state: State, cfg: Config, now: int) ->
     except _Skip:
         stats.skipped += 1
     except _Retry:
+        stats.errors += 1
+    except Exception:  # noqa: BLE001 - report as an error count, never a traceback
         stats.errors += 1
     return stats

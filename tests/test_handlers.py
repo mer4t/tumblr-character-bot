@@ -50,6 +50,7 @@ class FakeTumblr:
         self.list_exc = list_exc
         self.reblogs = []
         self.notes = []
+        self.get_post_calls = []
 
     def notifications(self, types):
         if self.list_exc:
@@ -62,6 +63,7 @@ class FakeTumblr:
         return self._likes
 
     def get_post(self, blog, post_id):
+        self.get_post_calls.append((blog, post_id))
         if (blog, post_id) in self.post_errors:
             raise self.post_errors[(blog, post_id)]
         return make_post(blog, post_id)
@@ -260,12 +262,19 @@ def test_like_equal_to_cursor_not_reprocessed():
     assert [r[0].post_id for r in t.reblogs] == ["888000002"]
 
 
-def test_likes_cursor_stops_at_first_error():
+def test_likes_cursor_stays_before_failed_like_but_later_likes_processed():
     s = State(secret="s", likes_since=SINCE)
-    t = FakeTumblr(likes=load("likes.json"), reblog_exc=TumblrError(500))
+    t = FakeTumblr(likes=load("likes.json"),
+                   post_errors={("quietpond", "888000001"): TumblrError(500)})
     stats = handle_likes(t, FakeBrain(), s, cfg(), NOW)
-    assert stats.errors == 1
+    assert stats.errors == 1 and stats.published == 1
+    assert [r[0].post_id for r in t.reblogs] == ["888000002"]
     assert s.likes_since == SINCE
+    t.post_errors = {}
+    stats = handle_likes(t, FakeBrain(), s, cfg(), NOW)
+    assert [r[0].post_id for r in t.reblogs] == ["888000002", "888000001"]
+    assert stats.seen == 1 and stats.published == 1
+    assert s.likes_since == 1700000300
 
 
 def test_likes_fetch_error_advances_nothing():
@@ -341,3 +350,160 @@ def test_tagger_is_author_case_insensitive():
          "target_post_id": "5", "reply_text": "hi"}
     handle_mentions(FakeTumblr(notifications=[n]), b, s, cfg(), NOW)
     assert b.calls[0][1]["tagger_is_author"] is True
+
+
+API_ERR = anthropic.APIConnectionError(request=httpx2.Request("POST", "https://x.test"))
+
+
+def test_claude_error_three_runs_gives_up_mention():
+    s = mstate()
+    t = FakeTumblr(notifications=[notif(1)])
+    b = FakeBrain(exc=API_ERR)
+    for _ in range(2):
+        stats = handle_mentions(t, b, s, cfg(), NOW)
+        assert stats.errors == 1
+        assert not s.is_handled(s.key("notif", "1"))
+    stats = handle_mentions(t, b, s, cfg(), NOW)
+    assert stats.errors == 1
+    assert s.is_handled(s.key("notif", "1"))
+    assert s.attempts == {}
+    assert len(b.calls) == 3
+    handle_mentions(t, b, s, cfg(), NOW)
+    assert len(b.calls) == 3
+
+
+def test_claude_error_three_runs_gives_up_like_and_moves_cursor():
+    s = State(secret="s", likes_since=SINCE)
+    like = {"liked_timestamp": SINCE + 5, "blog_name": "mossyfern", "id_string": "5"}
+    t = FakeTumblr(likes=[like])
+    b = FakeBrain(exc=API_ERR)
+    handle_likes(t, b, s, cfg(), NOW)
+    handle_likes(t, b, s, cfg(), NOW)
+    assert s.likes_since == SINCE
+    handle_likes(t, b, s, cfg(), NOW)
+    assert s.likes_since == SINCE + 5
+    assert len(b.calls) == 3
+
+
+def test_reblog_server_error_marks_mention_handled():
+    s = mstate()
+    t = FakeTumblr(notifications=[notif(1)], reblog_exc=TumblrError(503))
+    stats = handle_mentions(t, FakeBrain(), s, cfg(), NOW)
+    assert stats.errors == 1
+    assert s.is_handled(s.key("notif", "1"))
+    assert s.published_today == 1
+
+
+class ExplodingBrain(FakeBrain):
+    def decide(self, ctx, **kwargs):
+        self.calls.append((ctx, kwargs))
+        if len(self.calls) == 1:
+            raise RuntimeError("boom")
+        return REPLY
+
+
+def test_unexpected_error_isolated_to_one_mention():
+    s = mstate()
+    t = FakeTumblr(notifications=[notif(1, ts=SINCE + 1), notif(2, ts=SINCE + 2)])
+    stats = handle_mentions(t, ExplodingBrain(), s, cfg(), NOW)
+    assert (stats.errors, stats.published) == (1, 1)
+    assert not s.is_handled(s.key("notif", "1"))
+    assert s.attempts == {s.key("notif", "1"): 1}
+    assert s.is_handled(s.key("notif", "2"))
+
+
+def test_unexpected_error_isolated_to_one_like():
+    s = State(secret="s", likes_since=SINCE)
+    t = FakeTumblr(likes=load("likes.json"))
+    stats = handle_likes(t, ExplodingBrain(), s, cfg(), NOW)
+    assert (stats.errors, stats.published) == (1, 1)
+    assert s.likes_since == SINCE
+
+
+def test_unexpected_error_in_link_counts_error():
+    stats = handle_link("https://www.tumblr.com/mossyfern/4242", FakeTumblr(),
+                        ExplodingBrain(), mstate(), cfg(), NOW)
+    assert stats.errors == 1
+
+
+def test_like_post_fetched_by_blog_and_id():
+    s = State(secret="s", likes_since=SINCE)
+    like = {"liked_timestamp": SINCE + 5, "blog_name": "mossyfern", "id_string": "5",
+            "content": "garbage", "trail": "garbage"}
+    t = FakeTumblr(likes=[like])
+    stats = handle_likes(t, FakeBrain(), s, cfg(), NOW)
+    assert t.get_post_calls == [("mossyfern", "5")]
+    assert stats.published == 1
+    assert t.reblogs[0][0].text == "mossyfern: hello"
+
+
+def test_like_without_blog_or_id_skipped_and_cursor_moves():
+    s = State(secret="s", likes_since=SINCE)
+    t = FakeTumblr(likes=[{"liked_timestamp": SINCE + 5, "blog_name": "mossyfern"}, "junk"])
+    stats = handle_likes(t, FakeBrain(), s, cfg(), NOW)
+    assert stats.skipped == 2 and t.get_post_calls == []
+    assert s.likes_since == SINCE + 5
+
+
+def test_like_post_gone_is_skipped_and_cursor_moves():
+    s = State(secret="s", likes_since=SINCE)
+    like = {"liked_timestamp": SINCE + 5, "blog_name": "mossyfern", "id_string": "5"}
+    t = FakeTumblr(likes=[like], post_errors={("mossyfern", "5"): TumblrError(404)})
+    stats = handle_likes(t, FakeBrain(), s, cfg(), NOW)
+    assert stats.skipped == 1 and s.likes_since == SINCE + 5
+
+
+def test_non_dict_notification_skipped():
+    s = mstate()
+    t = FakeTumblr(notifications=["junk", None, notif(1)])
+    stats = handle_mentions(t, FakeBrain(), s, cfg(), NOW)
+    assert stats.skipped == 2 and stats.published == 1
+
+
+def test_own_daily_cap_skips_remaining_mentions_as_handled():
+    s = mstate()
+    b = FakeBrain()
+    t = FakeTumblr(notifications=[notif(i, tagger=f"t{i}", ts=SINCE + i) for i in range(1, 4)])
+    c = Config(blog_name="ownblog", consumer_key="k", consumer_secret="s",
+               oauth_token="t", oauth_secret="o", persona="p", daily_limit=1)
+    stats = handle_mentions(t, b, s, c, NOW)
+    assert (stats.seen, stats.published, stats.skipped) == (3, 1, 2)
+    assert stats.stopped
+    assert len(b.calls) == 1
+    assert all(s.is_handled(s.key("notif", str(i))) for i in range(1, 4))
+
+
+def test_claude_budget_exhausted_skips_mentions_as_handled():
+    s = mstate()
+    s.claude_calls_today = 3 * 30
+    b = FakeBrain()
+    t = FakeTumblr(notifications=[notif(1, ts=SINCE + 1), notif(2, tagger="x", ts=SINCE + 2)])
+    stats = handle_mentions(t, b, s, cfg(), NOW)
+    assert stats.skipped == 2 and stats.stopped and b.calls == []
+    assert s.is_handled(s.key("notif", "1")) and s.is_handled(s.key("notif", "2"))
+
+
+def test_own_daily_cap_defers_likes():
+    s = State(secret="s", likes_since=SINCE, published_today=30)
+    b = FakeBrain()
+    stats = handle_likes(FakeTumblr(likes=load("likes.json")), b, s, cfg(), NOW)
+    assert stats.stopped and b.calls == []
+    assert s.likes_since == SINCE
+
+
+def test_per_tagger_claude_budget_skips_mention():
+    s = mstate()
+    s.attempts_per_blog_today[s.key("blog", "mossyfern")] = 2 * 3
+    b = FakeBrain()
+    t = FakeTumblr(notifications=[notif(1)])
+    stats = handle_mentions(t, b, s, cfg(), NOW)
+    assert stats.skipped == 1 and b.calls == [] and t.get_post_calls == []
+    assert s.is_handled(s.key("notif", "1"))
+
+
+def test_mention_claude_calls_counted_per_tagger():
+    s = mstate()
+    t = FakeTumblr(notifications=[notif(1)])
+    handle_mentions(t, FakeBrain(), s, cfg(), NOW)
+    assert s.claude_calls_today == 1
+    assert s.attempts_per_blog_today == {s.key("blog", "mossyfern"): 1}

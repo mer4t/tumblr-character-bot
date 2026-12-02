@@ -23,6 +23,11 @@ class State:
     day: str = ""
     published_today: int = 0
     per_blog_today: dict[str, int] = field(default_factory=dict)
+    claude_calls_today: int = 0
+    attempts_per_blog_today: dict[str, int] = field(default_factory=dict)
+    # Failed attempts per unhandled item (notification / like), so a bad item is retried
+    # a bounded number of times. Entries leave when the item is marked handled.
+    attempts: dict[str, int] = field(default_factory=dict)
     secret: str = field(default="", repr=False, compare=False)
 
     def key(self, *parts: str) -> str:
@@ -33,12 +38,20 @@ class State:
 
     def mark_handled(self, key: str, now: int) -> None:
         self.handled[key] = now
+        self.attempts.pop(key, None)
+
+    def record_failure(self, key: str) -> int:
+        """Count a failed attempt on an item; returns the total so far."""
+        self.attempts[key] = self.attempts.get(key, 0) + 1
+        return self.attempts[key]
 
     def roll_day(self, today: str) -> None:
         if self.day != today:
             self.day = today
             self.published_today = 0
             self.per_blog_today = {}
+            self.claude_calls_today = 0
+            self.attempts_per_blog_today = {}
 
     def can_publish(self, daily_limit: int) -> bool:
         return self.published_today < daily_limit
@@ -52,9 +65,33 @@ class State:
             k = self.key("blog", blog_name)
             self.per_blog_today[k] = self.per_blog_today.get(k, 0) + 1
 
+    def refund_publish(self, blog_name: str | None) -> None:
+        """Undo record_publish when Tumblr clearly rejected the post."""
+        self.published_today = max(0, self.published_today - 1)
+        if blog_name is not None:
+            k = self.key("blog", blog_name)
+            left = self.per_blog_today.get(k, 0) - 1
+            if left > 0:
+                self.per_blog_today[k] = left
+            else:
+                self.per_blog_today.pop(k, None)
+
+    def claude_budget_left(self, budget: int) -> bool:
+        return self.claude_calls_today < budget
+
+    def tagger_budget_left(self, blog_name: str, budget: int) -> bool:
+        return self.attempts_per_blog_today.get(self.key("blog", blog_name), 0) < budget
+
+    def record_claude_call(self, tagger: str | None) -> None:
+        self.claude_calls_today += 1
+        if tagger is not None:
+            k = self.key("blog", tagger)
+            self.attempts_per_blog_today[k] = self.attempts_per_blog_today.get(k, 0) + 1
+
     def prune(self, now: int, max_age_days: int = 30) -> None:
         cutoff = now - max_age_days * 86400
         self.handled = {k: t for k, t in self.handled.items() if t >= cutoff}
+        self.attempts = {k: n for k, n in self.attempts.items() if k not in self.handled}
 
 
 def load_state(path: Path, secret: str) -> State:
@@ -69,6 +106,9 @@ def load_state(path: Path, secret: str) -> State:
         day=data.get("day", ""),
         published_today=int(data.get("published_today", 0)),
         per_blog_today=dict(data.get("per_blog_today", {})),
+        claude_calls_today=int(data.get("claude_calls_today", 0)),
+        attempts_per_blog_today=dict(data.get("attempts_per_blog_today", {})),
+        attempts=dict(data.get("attempts", {})),
         secret=secret,
     )
 
