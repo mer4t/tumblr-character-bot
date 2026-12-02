@@ -36,6 +36,8 @@ class Decision:
 
 
 _INVALID = Decision("skip", "", "invalid_output")
+# Hard cap on comment length; the rules ask for 1-3 sentences, anything far longer is off.
+MAX_COMMENT_CHARS = 600
 
 
 _CLOSING_TAG = re.compile(r"<\s*/\s*(post_text|tags|reply_text)", re.IGNORECASE)
@@ -72,7 +74,7 @@ def _user_message(
 class Brain:
     def __init__(self, cfg: Config, client: anthropic.Anthropic | None = None):
         self._cfg = cfg
-        self._client = client if client is not None else anthropic.Anthropic()
+        self._client = client if client is not None else anthropic.Anthropic(timeout=90, max_retries=2)
         rules = Path(__file__).with_name("rules.md").read_text(encoding="utf-8")
         # Fixed text only, so the system prompt stays cacheable.
         self._system = rules + "\n\n---\n\n" + cfg.persona
@@ -116,4 +118,6 @@ class Brain:
             comment = ""
         elif not comment.strip():
             return _INVALID
+        elif len(comment) > MAX_COMMENT_CHARS:
+            return Decision("skip", "", "too_long")
         return Decision(action, comment, reason)

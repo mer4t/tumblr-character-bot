@@ -145,3 +145,25 @@ def test_rules_say_reply_mention_is_added_automatically():
     system = c.calls[0]["system"]
     assert "added automatically" in system
     assert "address the person who wrote the reply by @name" not in system
+
+
+def test_default_client_has_timeout_and_retries(monkeypatch):
+    seen = {}
+
+    def fake_anthropic(**kwargs):
+        seen.update(kwargs)
+        return FakeClient()
+
+    monkeypatch.setattr(anthropic, "Anthropic", fake_anthropic)
+    Brain(_make_cfg())
+    assert seen == {"timeout": 90, "max_retries": 2}
+
+
+@pytest.mark.parametrize("action", ["reply", "sensitive"])
+def test_overlong_comment_becomes_skip(action):
+    long = "a" * 601
+    c = FakeClient(_resp(json.dumps({"action": action, "comment": long, "reason": "r"})))
+    assert _decide(c) == Decision("skip", "", "too_long")
+    ok = "a" * 600
+    c = FakeClient(_resp(json.dumps({"action": action, "comment": ok, "reason": "r"})))
+    assert _decide(c).action == action
