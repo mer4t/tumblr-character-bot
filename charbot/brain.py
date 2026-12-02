@@ -12,6 +12,10 @@ from pathlib import Path
 from typing import Literal
 
 import anthropic
+import httpx2
+from google import genai
+from google.genai import errors as genai_errors
+from google.genai import types as genai_types
 
 from .config import Config, require_api_key
 from .posts import PostContext
@@ -137,7 +141,59 @@ class _ClaudeBackend:
         return next((b.text for b in response.content if b.type == "text"), None)
 
 
-_BACKENDS = {"claude": _ClaudeBackend}
+# Finish reasons meaning the response was withheld or cut for policy reasons.
+_GEMINI_BLOCKED = {
+    "SAFETY", "PROHIBITED_CONTENT", "BLOCKLIST", "SPII", "RECITATION",
+    "IMAGE_SAFETY", "IMAGE_PROHIBITED_CONTENT", "MODEL_ARMOR",
+}
+
+
+def _enum_name(value) -> str | None:
+    return getattr(value, "value", value)
+
+
+class _GeminiBackend:
+    def __init__(self, cfg: Config, client=None):
+        self._model = cfg.model
+        if client is None:
+            client = genai.Client(
+                api_key=require_api_key(cfg),
+                http_options=genai_types.HttpOptions(
+                    timeout=90_000,  # milliseconds
+                    retry_options=genai_types.HttpRetryOptions(attempts=3),
+                ),
+            )
+        self._client = client
+
+    def complete(self, system: str, user: str) -> str | None:
+        """Return the JSON text, None if there is none; raise _Refused or LLMError."""
+        try:
+            response = self._client.models.generate_content(
+                model=self._model,
+                contents=user,
+                config=genai_types.GenerateContentConfig(
+                    system_instruction=system,
+                    response_mime_type="application/json",
+                    response_json_schema=_SCHEMA,
+                ),
+            )
+        except genai_errors.APIError as e:
+            if e.code == 429 or e.status == "RESOURCE_EXHAUSTED":
+                raise LLMRateLimited("gemini quota") from e
+            raise LLMError("gemini api error") from e
+        except (httpx2.HTTPError, genai_errors.UnknownApiResponseError) as e:
+            raise LLMError("gemini transport error") from e
+        feedback = response.prompt_feedback
+        if feedback is not None and feedback.block_reason is not None:
+            raise _Refused
+        if not response.candidates:
+            raise _Refused
+        if _enum_name(response.candidates[0].finish_reason) in _GEMINI_BLOCKED:
+            raise _Refused
+        return response.text
+
+
+_BACKENDS = {"gemini": _GeminiBackend, "claude": _ClaudeBackend}
 
 
 class Brain:

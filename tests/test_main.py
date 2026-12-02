@@ -179,3 +179,22 @@ def test_link_accepts_double_dash_separator(env, monkeypatch):
     monkeypatch.setattr(cli, "handle_link", hl)
     assert cli.main(["link", "--", "https://x.tumblr.com/post/2"]) == 0
     assert seen["url"] == "https://x.tumblr.com/post/2"
+
+
+@pytest.mark.parametrize(
+    "provider,needed,other",
+    [("", "GEMINI_API_KEY", "ANTHROPIC_API_KEY"), ("claude", "ANTHROPIC_API_KEY", "GEMINI_API_KEY")],
+)
+def test_missing_provider_key_is_config_error(env, monkeypatch, capsys, provider, needed, other):
+    from charbot.brain import Brain
+
+    monkeypatch.setattr(cli, "Brain", Brain)
+    monkeypatch.setenv("PROVIDER", provider)
+    monkeypatch.delenv(needed, raising=False)
+    monkeypatch.setenv(other, "other-key-value")
+    calls = fake_handlers(monkeypatch)
+    assert cli.main(["run"]) == 1
+    err = capsys.readouterr().err
+    assert "config error" in err and needed in err
+    assert "other-key-value" not in err
+    assert calls == []
