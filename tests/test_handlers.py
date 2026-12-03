@@ -123,6 +123,58 @@ def test_mention_target_shapes():
     assert mention_target({"type": "mention_in_post"}) is None
 
 
+def test_note_mention_in_post_shape():
+    # Live shape (2026-12): a mention inside a post arrives as "note_mention" whose
+    # reply_text is only the mention itself; the target post is the tagger's post.
+    t = mention_target(load("notif_note_mention_post.json"))
+    assert t.post == PostRef("quietpond", "777000333")
+    assert t.tagger == "quietpond"
+    assert t.reply_text is None
+    assert t.is_reply is False
+
+
+def test_note_mention_in_reply_shape():
+    t = mention_target(load("notif_note_mention_reply.json"))
+    assert t.post == PostRef("mossyfern", "777000222")
+    assert t.tagger == "quietpond"
+    assert t.reply_text == "@ownblog what would you say about this one?"
+    assert t.is_reply is True
+
+
+def test_note_mention_without_target_is_skipped():
+    n = load("notif_note_mention_post.json")
+    del n["target_post_id"]
+    assert mention_target(n) is None
+
+
+def test_mention_types_include_note_mention():
+    from charbot.handlers import MENTION_TYPES
+    assert "note_mention" in MENTION_TYPES
+
+
+def test_note_mention_in_post_publishes_without_tagger_mention():
+    s = mstate()
+    b = FakeBrain()
+    t = FakeTumblr(notifications=[load("notif_note_mention_post.json")])
+    stats = handle_mentions(t, b, s, cfg(), NOW)
+    assert (stats.seen, stats.published) == (1, 1)
+    assert "formatting" not in t.reblogs[0][1][0]
+    assert b.calls[0][1]["trigger"] == "mention_post"
+    assert b.calls[0][1]["reply_text"] is None
+    assert s.is_handled(s.key("notif", "9003"))
+
+
+def test_note_mention_in_reply_mentions_tagger():
+    s = mstate()
+    b = FakeBrain()
+    t = FakeTumblr(notifications=[load("notif_note_mention_reply.json")])
+    handle_mentions(t, b, s, cfg(), NOW)
+    first = t.reblogs[0][1][0]
+    assert first["text"].startswith("@quietpond")
+    assert b.calls[0][1]["trigger"] == "mention_reply"
+    assert b.calls[0][1]["reply_text"] == "@ownblog what would you say about this one?"
+
+
 def test_first_run_sets_baseline_and_processes_nothing():
     t = FakeTumblr(notifications=[notif(1)], likes=load("likes.json"))
     s = State(secret="s")

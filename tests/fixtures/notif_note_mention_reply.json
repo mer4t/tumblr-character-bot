@@ -1,0 +1,15 @@
+{
+  "type": "note_mention",
+  "timestamp": 1700000400,
+  "unread": true,
+  "target_post_id": "777000222",
+  "target_tumblelog_name": "mossyfern",
+  "from_tumblelog_name": "quietpond",
+  "post_type": "note",
+  "reply_text": "@ownblog what would you say about this one?",
+  "formatting": [
+    {"type": "mention", "start": 0, "end": 8,
+     "blog": {"name": "ownblog", "url": "https://ownblog.tumblr.com/", "uuid": "t:ownuuid"}}
+  ],
+  "id": "9004"
+}

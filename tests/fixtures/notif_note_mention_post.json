@@ -1,0 +1,26 @@
+{
+  "type": "note_mention",
+  "timestamp": 1700000300,
+  "before": 1700000300,
+  "unread": true,
+  "target_post_id": "777000333",
+  "target_post_summary": "@ownblog what do you think of this quote?",
+  "target_tumblelog_name": "quietpond",
+  "target_tumblelog_uuid": "t:quietuuid",
+  "from_tumblelog_name": "quietpond",
+  "from_tumblelog_uuid": "t:quietuuid",
+  "from_tumblelog_is_adult": false,
+  "followed": false,
+  "target_root_post_id": null,
+  "private_channel": false,
+  "target_post_type": "regular",
+  "post_type": "text",
+  "reblog_key": "rk_note",
+  "reply_text": "@ownblog",
+  "formatting": [
+    {"type": "mention", "start": 0, "end": 8,
+     "blog": {"name": "ownblog", "url": "https://ownblog.tumblr.com/", "uuid": "t:ownuuid"}}
+  ],
+  "can_reply": true,
+  "id": "9003"
+}

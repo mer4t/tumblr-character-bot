@@ -1,6 +1,8 @@
 """Mention, like and link handlers. Pull work from Tumblr, call act(), move cursors."""
 from __future__ import annotations
 
+import re
+
 from dataclasses import dataclass
 
 from .actions import (
@@ -18,7 +20,9 @@ from .posts import PostRef, parse_post_url, post_context_from_api
 from .state import State
 from .tumblr_client import TumblrError
 
-MENTION_TYPES = ["mention_in_post", "mention_in_reply"]
+# "note_mention" is what Tumblr actually sends (seen live, 2026-12); the older names are
+# kept in case the API still uses them for some mentions.
+MENTION_TYPES = ["note_mention", "mention_in_post", "mention_in_reply"]
 # Failed attempts on one notification or like before it is given up (marked handled).
 MAX_ATTEMPTS = 3
 # Must match State.prune's default max_age_days: handled keys older than this are
@@ -31,6 +35,7 @@ class MentionTarget:
     post: PostRef
     tagger: str
     reply_text: str | None
+    is_reply: bool = False
 
 
 def mention_target(notification: dict) -> MentionTarget | None:
@@ -50,9 +55,36 @@ def mention_target(notification: dict) -> MentionTarget | None:
         if not post_id:
             return None
         return MentionTarget(
-            PostRef(blog, str(post_id)), tagger, notification.get("reply_text")
+            PostRef(blog, str(post_id)), tagger, notification.get("reply_text"), True
         )
+    if kind == "note_mention":
+        return _note_mention_target(notification, tagger)
     return None
+
+
+def _note_mention_target(notification: dict, tagger: str) -> MentionTarget | None:
+    """A mention inside a post arrives with reply_text holding only the mention itself;
+    a mention inside a reply carries the whole reply. Text left after removing the
+    mention spans marks a reply."""
+    blog = notification.get("target_tumblelog_name")
+    post_id = notification.get("target_post_id")
+    if not blog or not post_id:
+        return None
+    text = notification.get("reply_text")
+    text = text if isinstance(text, str) else ""
+    rest = text
+    spans = notification.get("formatting")
+    if isinstance(spans, list):
+        for span in sorted(
+            (f for f in spans if isinstance(f, dict) and f.get("type") == "mention"
+             and isinstance(f.get("start"), int) and isinstance(f.get("end"), int)),
+            key=lambda f: f["start"], reverse=True,
+        ):
+            rest = rest[: span["start"]] + rest[span["end"]:]
+    rest = re.sub(r"@[\w-]+", "", rest)
+    if rest.strip(" \t\n.,!?:;"):
+        return MentionTarget(PostRef(blog, str(post_id)), tagger, text, True)
+    return MentionTarget(PostRef(blog, str(post_id)), tagger, None, False)
 
 
 class _Skip(Exception):
@@ -155,7 +187,7 @@ def _process_mention(tumblr, brain, state, cfg, now, notification, stats) -> boo
         ctx = _context(tumblr, target.post)
         mention = None
         trigger = "mention_post"
-        if notification.get("type") == "mention_in_reply":
+        if target.is_reply:
             trigger = "mention_reply"
             info = _guard(tumblr.blog_info, target.tagger)
             mention = _guard(lambda: Mention(info["name"], info["uuid"], info["url"]))
