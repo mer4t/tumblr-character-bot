@@ -735,7 +735,8 @@ def test_tagged_skips_old_own_and_malformed_and_respects_per_blog_limit():
     ])
     stats = handle_tagged(t, FakeBrain(), s, tcfg(per_blog_limit=2), NOW)
     assert [r[0].post_id for r in t.reblogs] == ["3", "4"]
-    assert stats.skipped == 4  # 2 malformed, own blog, third spam post
+    assert stats.skipped == 3  # 2 malformed, third spam post
+    assert stats.seen == 3  # only the spam posts are queued; own post ignored
 
 
 def test_tagged_off_without_tag_and_first_run_only_sets_cursor():
@@ -1025,3 +1026,22 @@ def test_ask_errors():
     stats = handle_asks(t2, AskBrain(), s2, cfg(), NOW)
     assert stats.errors == 1 and s2.published_today == 0
     assert handle_asks(t2, AskBrain(), s2, cfg(), NOW).seen == 0  # never retried
+
+
+def test_original_and_ask_use_their_own_signature_tags():
+    from dataclasses import replace
+
+    from charbot.handlers import handle_asks, handle_original
+
+    t, b = OrigTumblr(), OrigBrain()
+    handle_original(t, b, State(secret="s"),
+                    replace(ocfg(), original_tags=("pencere", "ortak")), tr_time(12))
+    assert t.created == [("pencereden bakıyorum", ("pencere", "ortak", "sokak"))]
+    at = AskTumblr(inbox=[ask(1)])
+    handle_asks(at, AskBrain(Decision("reply", "cevap", "ok", ("çay",))), State(secret="s"),
+                replace(cfg(), reblog_tags=("sig",), ask_tags=("soru", "ortak")), NOW)
+    assert at.answers == [("601", "cevap", ("soru", "ortak", "çay"))]
+    at2 = AskTumblr(inbox=[ask(1)])
+    handle_asks(at2, AskBrain(Decision("reply", "cevap", "ok", ())), State(secret="s"),
+                replace(cfg(), reblog_tags=("sig",)), NOW)
+    assert at2.answers == [("601", "cevap", ("sig",))]  # falls back to the reblog tags

@@ -140,11 +140,14 @@ def test_tag_and_pacing_settings():
     env = {"TUMBLR_BLOG": "b", "TUMBLR_CONSUMER_KEY": "k", "TUMBLR_CONSUMER_SECRET": "s",
            "TUMBLR_OAUTH_TOKEN": "t", "TUMBLR_OAUTH_SECRET": "o", "PERSONA": "p",
            "REBLOG_TAGS": "#Sig  Tag, okey,,sig tag", "TRIGGER_TAG": " #CallTag ",
-           "LIKES_PER_RUN": "1"}
+           "LIKES_PER_RUN": "1", "ORIGINAL_TAGS": "own, #Sig Tag", "ASK_TAGS": "q,"}
     c = load_config(env)
     assert c.reblog_tags == ("Sig Tag", "okey")
     assert c.trigger_tag == "calltag"
     assert c.likes_per_run == 1
+    assert c.original_tags == ("own", "Sig Tag") and c.ask_tags == ("q",)
     plain = load_config({k: v for k, v in env.items()
-                         if k not in ("REBLOG_TAGS", "TRIGGER_TAG", "LIKES_PER_RUN")})
+                         if k not in ("REBLOG_TAGS", "TRIGGER_TAG", "LIKES_PER_RUN",
+                                      "ORIGINAL_TAGS", "ASK_TAGS")})
+    assert plain.original_tags == () and plain.ask_tags == ()
     assert plain.reblog_tags == () and plain.trigger_tag == "" and plain.likes_per_run == 2

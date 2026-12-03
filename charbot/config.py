@@ -49,6 +49,9 @@ class Config:
     # Tags added to every reblog (e.g. a signature tag), and a hashtag that calls the
     # bot in like a mention does. Both come from repo variables, never from code.
     reblog_tags: tuple[str, ...] = ()
+    # Signature tags for the bot's own posts and for ask answers; empty = reblog_tags.
+    original_tags: tuple[str, ...] = ()
+    ask_tags: tuple[str, ...] = ()
     trigger_tag: str = ""
     # Own (non-reblog) posts per day; 0 turns them off.
     original_posts_per_day: int = 0
@@ -135,6 +138,8 @@ def load_config(env: Mapping[str, str] | None = None) -> Config:
         per_blog_limit=_int(env, "PER_BLOG_LIMIT", Config.per_blog_limit),
         likes_per_run=_int(env, "LIKES_PER_RUN", Config.likes_per_run),
         reblog_tags=_tags(env.get("REBLOG_TAGS")),
+        original_tags=_tags(env.get("ORIGINAL_TAGS")),
+        ask_tags=_tags(env.get("ASK_TAGS")),
         trigger_tag=clean_tag(env.get("TRIGGER_TAG") or "").lower(),
         original_posts_per_day=_int(env, "ORIGINAL_POSTS_PER_DAY", Config.original_posts_per_day),
         state_path=Path(env.get("STATE_PATH") or Config.state_path),

@@ -230,6 +230,8 @@ def handle_tagged(tumblr, brain, state: State, cfg: Config, now: int) -> RunStat
         got = _tagged_ref(post)
         if got is None:
             stats.skipped += 1
+        elif is_own_blog(got[0].blog, cfg):
+            continue  # the bot's own posts may carry the tag too
         elif got[1] >= cutoff:
             refs.append(got)
     items = [
@@ -372,7 +374,8 @@ def _process_ask(tumblr, brain, state, cfg, now, ask, stats) -> bool | None:
         return True
     state.record_publish(asker)
     try:
-        tumblr.answer_ask(ask, decision.comment, _reblog_tags(cfg.reblog_tags, decision.tags))
+        tumblr.answer_ask(ask, decision.comment,
+                          _reblog_tags(cfg.ask_tags or cfg.reblog_tags, decision.tags))
     except TumblrError as e:
         if 400 <= e.status < 500:
             state.refund_publish(asker)
@@ -417,7 +420,7 @@ def handle_original(tumblr, brain, state: State, cfg: Config, now: int) -> RunSt
     if decision.action != "reply":
         stats.skipped += 1
         return stats
-    tags = _reblog_tags(cfg.reblog_tags, decision.tags)
+    tags = _reblog_tags(cfg.original_tags or cfg.reblog_tags, decision.tags)
     state.record_publish(None)
     try:
         tumblr.create_post(decision.comment, tags)
