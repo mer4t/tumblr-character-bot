@@ -12,6 +12,8 @@ from charbot.posts import PostContext
 BASE_URL = "https://api.tumblr.com/v2"
 USER_AGENT = "tumblr-character-bot/1.0"
 TIMEOUT = 30
+# Tumblr returns at most this many posts per request.
+PAGE_SIZE = 20
 
 
 class TumblrError(Exception):
@@ -29,6 +31,8 @@ def _list(resp: Any, field: str) -> list:
 class TumblrClient:
     def __init__(self, cfg: Config, session: requests.Session | None = None):
         self._blog = cfg.blog_name
+        # The bot's own posts carry this signature tag, so they can be listed directly.
+        self._original_tag = cfg.original_tags[0] if cfg.original_tags else None
         self._session = session or OAuth1Session(
             cfg.consumer_key, cfg.consumer_secret, cfg.oauth_token, cfg.oauth_secret
         )
@@ -82,30 +86,37 @@ class TumblrClient:
             return resp["post"]
         return resp
 
-    def _own_texts(self, limit: int, reblogs: bool) -> list[str]:
-        resp = self._request(
-            "GET", f"/blog/{self._blog}/posts", params={"npf": "true", "limit": limit}
-        )
-        texts = []
-        for post in _list(resp, "posts"):
-            if not isinstance(post, dict) or bool(post.get("trail")) != reblogs:
-                continue
-            blocks = post.get("content") if isinstance(post.get("content"), list) else []
-            text = " ".join(
-                b["text"].strip() for b in blocks
-                if isinstance(b, dict) and b.get("type") == "text" and isinstance(b.get("text"), str)
-            ).strip()
-            if text:
-                texts.append(text)
-        return texts
+    def _own_texts(self, limit: int, reblogs: bool, tag: str | None = None) -> list[str]:
+        """Text of the bot's latest reblogs (or own posts), newest first, paging until
+        `limit` texts are found or the posts run out (at most `limit` posts are read)."""
+        texts: list[str] = []
+        for offset in range(0, max(limit, 1), PAGE_SIZE):
+            params = {"npf": "true", "limit": min(PAGE_SIZE, limit - offset), "offset": offset}
+            if tag:
+                params["tag"] = tag
+            posts = _list(self._request("GET", f"/blog/{self._blog}/posts", params=params), "posts")
+            for post in posts:
+                if not isinstance(post, dict) or bool(post.get("trail")) != reblogs:
+                    continue
+                blocks = post.get("content") if isinstance(post.get("content"), list) else []
+                text = " ".join(
+                    b["text"].strip() for b in blocks
+                    if isinstance(b, dict) and b.get("type") == "text" and isinstance(b.get("text"), str)
+                ).strip()
+                if text:
+                    texts.append(text)
+            if len(texts) >= limit or len(posts) < params["limit"]:
+                break
+        return texts[:limit]
 
-    def recent_comments(self, limit: int = 10) -> list[str]:
+    def recent_comments(self, limit: int = 40) -> list[str]:
         """Text the bot itself added to its latest reblogs, newest first."""
         return self._own_texts(limit, reblogs=True)
 
-    def recent_originals(self, limit: int = 50) -> list[str]:
-        """The bot's latest own (non-reblog) posts, newest first."""
-        return self._own_texts(limit, reblogs=False)
+    def recent_originals(self, limit: int = 20) -> list[str]:
+        """The bot's latest own (non-reblog) posts, newest first. Found by their
+        signature tag when one is set; otherwise only the latest posts are searched."""
+        return self._own_texts(limit, reblogs=False, tag=self._original_tag)
 
     def create_post(self, text: str, tags: tuple[str, ...] = ()) -> str:
         body = {"content": [{"type": "text", "text": text}], "state": "published"}

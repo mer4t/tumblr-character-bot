@@ -231,3 +231,31 @@ def test_asks_and_answer_ask(client):
             "layout": [{"type": "ask", "blocks": [0], "attribution": {"type": "blog"}}],
             "state": "published", "tags": "sig",
         }
+
+
+def test_recent_comments_pages_until_enough(client):
+    import responses as r
+
+    page = [{"trail": [{"x": 1}], "content": [{"type": "text", "text": f"c{i}"}]} for i in range(20)]
+    with r.RequestsMock() as rsps:
+        rsps.add(r.GET, f"{BASE}/blog/ownblog/posts", json=ok({"posts": page}))
+        rsps.add(r.GET, f"{BASE}/blog/ownblog/posts", json=ok({"posts": page[:5]}))
+        got = client.recent_comments(limit=30)
+        assert len(got) == 25  # second page was short, so paging stopped
+        assert "offset=0" in rsps.calls[0].request.url and "limit=20" in rsps.calls[0].request.url
+        assert "offset=20" in rsps.calls[1].request.url and "limit=10" in rsps.calls[1].request.url
+
+
+def test_recent_originals_found_by_signature_tag():
+    import responses as r
+    from dataclasses import replace
+
+    cfg = Config(blog_name="ownblog", consumer_key="ck", consumer_secret="cs", oauth_token="ot",
+                 oauth_secret="os", persona="p")
+    tagged = TumblrClient(replace(cfg, original_tags=("my window", "sig")))
+    with r.RequestsMock() as rsps:
+        rsps.add(r.GET, f"{BASE}/blog/ownblog/posts", json=ok({"posts": [
+            {"trail": [], "content": [{"type": "text", "text": "own post"}]},
+        ]}))
+        assert tagged.recent_originals() == ["own post"]
+        assert "tag=my+window" in rsps.calls[0].request.url
