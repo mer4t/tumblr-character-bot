@@ -2,6 +2,7 @@ name: bot
 
 on:
   schedule:
+    # Every 5 minutes (GitHub may run scheduled jobs later than this under load).
     - cron: "*/5 * * * *"
   workflow_dispatch:
 
