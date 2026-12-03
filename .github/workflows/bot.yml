@@ -19,6 +19,11 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
+        with:
+          # The branch tip when the job starts, not the commit it was queued on: a run
+          # that waited behind another must see the state.json that run pushed, or it
+          # answers the same posts again.
+          ref: ${{ github.ref }}
       - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
