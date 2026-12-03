@@ -163,3 +163,18 @@ def test_list_endpoints_tolerate_odd_shapes(client):
     responses.add(responses.GET, f"{BASE}/user/likes", json=ok({"liked_posts": "nope"}))
     assert client.notifications(["mention_in_post"]) == []
     assert client.likes(None) == []
+
+def test_recent_comments_returns_own_reblog_text(client):
+    import responses as r
+
+    with r.RequestsMock() as rsps:
+        rsps.add(r.GET, f"{BASE}/blog/ownblog/posts", json=ok({"posts": [
+            {"trail": [{"x": 1}], "content": [{"type": "text", "text": " newest "}, {"type": "image"}]},
+            {"trail": [], "content": [{"type": "text", "text": "own original post"}]},
+            {"trail": [{"x": 1}], "content": []},
+            "junk",
+            {"trail": [{"x": 1}], "content": [{"type": "text", "text": "older"}, {"type": "text", "text": "two"}]},
+        ]}))
+        assert client.recent_comments(limit=7) == ["newest", "older two"]
+        q = rsps.calls[0].request.url
+        assert "npf=true" in q and "limit=7" in q

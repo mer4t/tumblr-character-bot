@@ -23,9 +23,42 @@ def env(monkeypatch, tmp_path):
     }.items():
         monkeypatch.setenv(k, v)
     monkeypatch.delenv("GITHUB_ACTIONS", raising=False)
-    monkeypatch.setattr(cli, "TumblrClient", lambda cfg: object())
-    monkeypatch.setattr(cli, "Brain", lambda cfg: object())
+    monkeypatch.setattr(cli, "TumblrClient", lambda cfg: FakeTumblr())
+    monkeypatch.setattr(cli, "Brain", lambda cfg: FakeBrain())
     return tmp_path
+
+
+class FakeTumblr:
+    def __init__(self):
+        self.recent_calls = 0
+
+    def recent_comments(self):
+        self.recent_calls += 1
+        return []
+
+
+class FakeBrain:
+    def __init__(self):
+        self.source = None
+
+    def set_recent_source(self, source):
+        self.source = source
+
+
+def test_run_wires_recent_comments_lazily(env, monkeypatch):
+    seen = {}
+    tumblr = FakeTumblr()
+    monkeypatch.setattr(cli, "TumblrClient", lambda cfg: tumblr)
+
+    def hm(t, brain, state, cfg, now):
+        seen["source"] = brain.source
+        return RunStats()
+
+    monkeypatch.setattr(cli, "handle_mentions", hm)
+    monkeypatch.setattr(cli, "handle_likes", lambda *a: RunStats())
+    assert cli.main(["run"]) == 0
+    assert seen["source"] == tumblr.recent_comments
+    assert tumblr.recent_calls == 0  # not fetched until the brain needs it
 
 
 def fake_handlers(monkeypatch, mentions=None, likes=None, calls=None):

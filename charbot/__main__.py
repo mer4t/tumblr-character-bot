@@ -34,6 +34,8 @@ def _run(args) -> int:
     state.roll_day(datetime.fromtimestamp(now, timezone.utc).strftime("%Y-%m-%d"))
     tumblr = TumblrClient(cfg)
     brain = Brain(cfg)
+    # Fetched only if a post actually reaches the LLM, so idle runs make no extra call.
+    brain.set_recent_source(tumblr.recent_comments)
     try:
         if args.command == "link":
             print(handle_link(args.url, tumblr, brain, state, cfg, now).summary("link"))

@@ -82,6 +82,24 @@ class TumblrClient:
             return resp["post"]
         return resp
 
+    def recent_comments(self, limit: int = 10) -> list[str]:
+        """Text the bot itself added to its latest reblogs, newest first."""
+        resp = self._request(
+            "GET", f"/blog/{self._blog}/posts", params={"npf": "true", "limit": limit}
+        )
+        comments = []
+        for post in _list(resp, "posts"):
+            if not isinstance(post, dict) or not post.get("trail"):
+                continue  # only reblogs carry a comment on someone else's post
+            blocks = post.get("content") if isinstance(post.get("content"), list) else []
+            text = " ".join(
+                b["text"].strip() for b in blocks
+                if isinstance(b, dict) and b.get("type") == "text" and isinstance(b.get("text"), str)
+            ).strip()
+            if text:
+                comments.append(text)
+        return comments
+
     def blog_info(self, blog: str) -> dict:
         resp = self._request("GET", f"/blog/{blog}/info")
         return resp["blog"]
