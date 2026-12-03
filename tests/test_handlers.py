@@ -808,7 +808,7 @@ def test_conversation_caps_replies_per_person_per_thread():
     notes.append(reb(9, root="901", ts=SINCE + 30))
     t = FakeTumblr(notifications=notes)
     stats = handle_conversations(t, FakeBrain(), s, cfg(per_blog_limit=10), NOW)
-    assert len(t.reblogs) == MAX_THREAD_REPLIES + 1  # two in thread 900, one in 901
+    assert len(t.reblogs) == MAX_THREAD_REPLIES + 1  # the cap in thread 900, one in 901
     assert stats.skipped == 4 - MAX_THREAD_REPLIES
 
 

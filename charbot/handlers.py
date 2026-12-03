@@ -29,7 +29,7 @@ MENTION_TYPES = ["note_mention", "mention_in_post", "mention_in_reply"]
 # Someone reblogging a bot post with added text is a reply to the bot.
 CONVERSATION_TYPES = ["reblog"]
 # Bot answers per person per thread; the exchange then ends.
-MAX_THREAD_REPLIES = 2
+MAX_THREAD_REPLIES = 3
 # Own posts go out between these local (Turkey) hours.
 ORIGINAL_START_HOUR = 10
 ORIGINAL_END_HOUR = 23
