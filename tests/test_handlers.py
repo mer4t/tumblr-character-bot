@@ -925,7 +925,7 @@ def test_original_tumblr_rejection_refunds_publish():
     assert stats.stopped
 
 
-def ask(i, text="keyfim yok teyze", name="Anonymous", url=None, ts=SINCE + 10):
+def ask(i, text="keyfim yok", name="Anonymous", url=None, ts=SINCE + 10):
     return {"id_string": str(600 + i), "timestamp": ts, "asking_name": name, "asking_url": url,
             "content": [{"type": "text", "text": text}], "layout": [{"type": "ask", "blocks": [0]}]}
 
@@ -998,11 +998,16 @@ def test_asks_respect_limits_and_ignore_non_asks():
     t = AskTumblr(inbox=[ask(1), {"id_string": "9", "layout": []}, "junk"])
     stats = handle_asks(t, AskBrain(), s, cfg(daily_limit=30), NOW)
     assert stats.stopped and t.answers == []
+    assert not s.is_handled(s.key("ask", "601"))  # waits for the next day
     s2 = State(secret="s")
     named = [ask(i, name="bee", url="https://bee.tumblr.com/", ts=SINCE + i) for i in range(1, 5)]
     t2 = AskTumblr(inbox=named)
     handle_asks(t2, AskBrain(), s2, cfg(per_blog_limit=2), NOW)
     assert len(t2.answers) == 2
+    assert not s2.is_handled(s2.key("ask", "603"))  # left in the inbox, not dropped
+    s2.roll_day("next-day")
+    handle_asks(t2, AskBrain(), s2, cfg(per_blog_limit=2), NOW)
+    assert [a[0] for a in t2.answers] == ["601", "602", "603", "604"]
 
 
 def test_ask_errors():

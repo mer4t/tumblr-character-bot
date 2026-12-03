@@ -159,8 +159,12 @@ def handle_mentions(tumblr, brain, state: State, cfg: Config, now: int) -> RunSt
     return stats
 
 
-def _drain(items, process, state: State, now: int, stats: RunStats) -> None:
-    """Shared loop for mention-like items: (key, item) pairs, oldest first."""
+def _drain(items, process, state: State, now: int, stats: RunStats,
+           drop_on_cap: bool = True) -> None:
+    """Shared loop for mention-like items: (key, item) pairs, oldest first.
+    process returns True (handled), False (failed, retry) or None (leave for later).
+    drop_on_cap: once our own daily cap is hit, drop the rest (mentions) instead of
+    leaving them for another day (asks)."""
     own_cap = False
     for key, item in items:
         if state.is_handled(key):
@@ -174,7 +178,10 @@ def _drain(items, process, state: State, now: int, stats: RunStats) -> None:
         try:
             handled = process(item)
         except OwnDailyLimit:
-            own_cap = stats.stopped = True
+            stats.stopped = True
+            if not drop_on_cap:
+                return
+            own_cap = True
             stats.skipped += 1
             handled = True
         except StopRun:
@@ -183,6 +190,8 @@ def _drain(items, process, state: State, now: int, stats: RunStats) -> None:
         except Exception:  # noqa: BLE001 - one bad item must not end the run
             stats.errors += 1
             handled = False
+        if handled is None:
+            continue
         if handled:
             state.mark_handled(key, now)
         else:
@@ -316,12 +325,12 @@ def handle_asks(tumblr, brain, state: State, cfg: Config, now: int) -> RunStats:
     asks.sort(key=lambda p: p.get("timestamp") if isinstance(p.get("timestamp"), int) else 0)
     items = [(state.key("ask", p["id_string"]), p) for p in asks]
     _drain(items, lambda p: _process_ask(tumblr, brain, state, cfg, now, p, stats),
-           state, now, stats)
+           state, now, stats, drop_on_cap=False)
     return stats
 
 
-def _process_ask(tumblr, brain, state, cfg, now, ask, stats) -> bool:
-    """Returns True if the ask should be marked handled."""
+def _process_ask(tumblr, brain, state, cfg, now, ask, stats) -> bool | None:
+    """True if the ask should be marked handled, None to leave it for another day."""
     # Anonymous asks carry the name "Anonymous" but no URL.
     asker = ask.get("asking_name") if ask.get("asking_url") else None
     asker = asker if isinstance(asker, str) and asker else None
@@ -330,7 +339,7 @@ def _process_ask(tumblr, brain, state, cfg, now, ask, stats) -> bool:
             asker, TAGGER_BUDGET_FACTOR * cfg.per_blog_limit
         ):
             stats.skipped += 1
-            return True
+            return None  # their daily share is used up; the ask waits in the inbox
     if not (state.can_publish(cfg.daily_limit)
             and state.claude_budget_left(CLAUDE_BUDGET_FACTOR * cfg.daily_limit)):
         raise OwnDailyLimit
