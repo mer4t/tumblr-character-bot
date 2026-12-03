@@ -923,3 +923,100 @@ def test_original_tumblr_rejection_refunds_publish():
     s2 = State(secret="s")
     stats = handle_original(OrigTumblr(exc=TumblrError(403, 8023)), OrigBrain(), s2, ocfg(), tr_time(12))
     assert stats.stopped
+
+
+def ask(i, text="keyfim yok teyze", name="Anonymous", url=None, ts=SINCE + 10):
+    return {"id_string": str(600 + i), "timestamp": ts, "asking_name": name, "asking_url": url,
+            "content": [{"type": "text", "text": text}], "layout": [{"type": "ask", "blocks": [0]}]}
+
+
+class AskTumblr(FakeTumblr):
+    def __init__(self, inbox=(), answer_exc=None, **kw):
+        super().__init__(**kw)
+        self.inbox = list(inbox)
+        self.answers = []
+        self.answer_exc = answer_exc
+
+    def asks(self):
+        if self.list_exc:
+            raise self.list_exc
+        return self.inbox
+
+    def answer_ask(self, a, text, tags=()):
+        if self.answer_exc:
+            raise self.answer_exc
+        self.answers.append((a["id_string"], text, tags))
+        self.inbox.remove(a)
+
+
+class AskBrain(FakeBrain):
+    def __init__(self, decision=REPLY, **kw):
+        super().__init__(**kw)
+        self.decision = decision
+
+    def decide(self, ctx, **kwargs):
+        self.calls.append((ctx, kwargs))
+        if self.exc:
+            raise self.exc
+        return self.decision
+
+
+def test_asks_answered_oldest_first_with_asker_label():
+    from charbot.handlers import handle_asks
+
+    s = State(secret="s")
+    t = AskTumblr(inbox=[ask(2, "ikinci", ts=SINCE + 20),
+                         ask(1, "birinci", name="bee", url="https://bee.tumblr.com/")])
+    b = AskBrain()
+    stats = handle_asks(t, b, s, cfg(), NOW)
+    assert [a[0] for a in t.answers] == ["601", "602"] and stats.published == 2
+    ctx, kw = b.calls[0]
+    assert ctx.text == "bee: birinci" and kw["trigger"] == "ask" and kw["tagger"] == "bee"
+    ctx, kw = b.calls[1]
+    assert ctx.text == "anonim: ikinci" and kw["tagger"] is None
+    assert s.published_today == 2 and s.claude_calls_today == 2
+
+
+def test_ask_skip_stays_in_inbox_once_and_sensitive_becomes_draft_note():
+    from charbot.handlers import handle_asks
+
+    s = State(secret="s")
+    t = AskTumblr(inbox=[ask(1)])
+    handle_asks(t, AskBrain(Decision("skip", "", "r")), s, cfg(), NOW)
+    b = AskBrain()
+    assert handle_asks(t, b, s, cfg(), NOW).seen == 0 and b.calls == []  # not asked again
+    t2 = AskTumblr(inbox=[ask(2, "çok kötüyüm")])
+    stats = handle_asks(t2, AskBrain(Decision("sensitive", "ay kuzum", "heavy")), State(secret="s"), cfg(), NOW)
+    assert stats.drafted == 1 and t2.answers == []
+    assert "çok kötüyüm" in t2.notes[0] and "ay kuzum" in t2.notes[0]
+
+
+def test_asks_respect_limits_and_ignore_non_asks():
+    from charbot.handlers import handle_asks
+
+    s = State(secret="s", published_today=30)
+    t = AskTumblr(inbox=[ask(1), {"id_string": "9", "layout": []}, "junk"])
+    stats = handle_asks(t, AskBrain(), s, cfg(daily_limit=30), NOW)
+    assert stats.stopped and t.answers == []
+    s2 = State(secret="s")
+    named = [ask(i, name="bee", url="https://bee.tumblr.com/", ts=SINCE + i) for i in range(1, 5)]
+    t2 = AskTumblr(inbox=named)
+    handle_asks(t2, AskBrain(), s2, cfg(per_blog_limit=2), NOW)
+    assert len(t2.answers) == 2
+
+
+def test_ask_errors():
+    from charbot.handlers import handle_asks
+
+    assert handle_asks(AskTumblr(list_exc=TumblrError(500)), AskBrain(), State(secret="s"), cfg(), NOW).errors == 1
+    s = State(secret="s")
+    t = AskTumblr(inbox=[ask(1)])
+    stats = handle_asks(t, AskBrain(exc=LLMRateLimited("q")), s, cfg(), NOW)
+    assert stats.stopped and s.claude_calls_today == 0
+    stats = handle_asks(t, AskBrain(), s, cfg(), NOW)
+    assert stats.published == 1  # retried next run
+    s2 = State(secret="s")
+    t2 = AskTumblr(inbox=[ask(1)], answer_exc=TumblrError(400))
+    stats = handle_asks(t2, AskBrain(), s2, cfg(), NOW)
+    assert stats.errors == 1 and s2.published_today == 0
+    assert handle_asks(t2, AskBrain(), s2, cfg(), NOW).seen == 0  # never retried

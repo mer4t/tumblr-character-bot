@@ -118,3 +118,13 @@ def test_image_urls_large_only_gif_poster_and_bad_entries():
     assert ctx.image_urls == ("https://64.media.tumblr.com/x/s1280.jpg", "https://64.media.tumblr.com/p.jpg")
     assert ctx.text == "b: [görsel 1] [görsel 2] [görsel] [görsel]"
     assert ctx.has_media
+
+
+def test_ask_context_uses_ask_blocks_and_asker():
+    from charbot.posts import ask_context
+
+    post = {"blog_name": "own", "id_string": "5",
+            "content": [{"type": "text", "text": "soru?"}, {"type": "text", "text": "eski cevap"}],
+            "layout": [{"type": "ask", "blocks": [0, 7]}]}
+    assert ask_context(post, "bee").text == "bee: soru?"
+    assert ask_context(post, None).text == "anonim: soru?"

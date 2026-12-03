@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from urllib.parse import urlparse
 
 
@@ -111,6 +111,20 @@ def _blog_name(item: dict) -> str:
         if isinstance(value, str) and value:
             return value
     return ""
+
+
+def ask_context(post: dict, asker: str | None) -> PostContext:
+    """An inbox ask: the question blocks, labelled with the asker (or "anonim")."""
+    ctx = post_context_from_api(post)
+    blocks = _dicts(post.get("content"))
+    indices = []
+    for item in _dicts(post.get("layout")):
+        if item.get("type") == "ask" and isinstance(item.get("blocks"), list):
+            indices += [i for i in item["blocks"] if isinstance(i, int) and 0 <= i < len(blocks)]
+    images: list[str] = []
+    text, media = _flatten([blocks[i] for i in indices] if indices else blocks, images)
+    return replace(ctx, text=f"{asker or 'anonim'}: {text}", has_media=media,
+                   image_urls=tuple(images))
 
 
 def post_context_from_api(post: dict) -> PostContext:

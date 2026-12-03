@@ -135,6 +135,30 @@ class TumblrClient:
             body["tags"] = ",".join(tags)
         return self._create(body)
 
+    def asks(self) -> list[dict]:
+        """Unanswered asks (and other submissions) in the blog's inbox, in NPF."""
+        resp = self._request("GET", f"/blog/{self._blog}/posts/submission", params={"npf": "true"})
+        return _list(resp, "posts")
+
+    def answer_ask(self, ask: dict, answer: str, tags: tuple[str, ...] = ()) -> None:
+        """Publish an answer by editing the ask: its own blocks and ask layout stay,
+        the answer is appended as blocks outside the layout."""
+        layout = []
+        for item in ask.get("layout") or []:
+            if isinstance(item, dict) and item.get("type") == "ask":
+                kept = {"type": "ask", "blocks": item.get("blocks", [])}
+                if isinstance(item.get("attribution"), dict):
+                    kept["attribution"] = item["attribution"]
+                layout.append(kept)
+        body = {
+            "content": [*ask.get("content", []), {"type": "text", "text": answer}],
+            "layout": layout,
+            "state": "published",
+        }
+        if tags:
+            body["tags"] = ",".join(tags)
+        self._request("PUT", f"/blog/{self._blog}/posts/{ask['id_string']}", json=body)
+
     def tagged(self, tag: str) -> list[dict]:
         """Newest public posts carrying the tag."""
         resp = self._request("GET", "/tagged", params={"tag": tag})

@@ -39,6 +39,9 @@ class FakeTumblr:
     def recent_originals(self):
         return []
 
+    def asks(self):
+        return []
+
 
 class FakeBrain:
     def __init__(self):

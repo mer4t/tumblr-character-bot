@@ -212,3 +212,22 @@ def test_create_post_and_recent_originals(client):
         assert body == {"content": [{"type": "text", "text": "merhaba"}], "state": "published",
                         "tags": "sig,sokak"}
         assert client.recent_originals() == ["own post", "own two"]
+
+
+def test_asks_and_answer_ask(client):
+    import responses as r
+
+    a = {"id_string": "55", "content": [{"type": "text", "text": "q"}],
+         "layout": [{"type": "ask", "blocks": [0], "attribution": {"type": "blog"}}, {"type": "rows"}]}
+    with r.RequestsMock() as rsps:
+        rsps.add(r.GET, f"{BASE}/blog/ownblog/posts/submission", json=ok({"posts": [a]}))
+        rsps.add(r.PUT, f"{BASE}/blog/ownblog/posts/55", json=ok({"id": "56"}))
+        assert client.asks() == [a]
+        assert "npf=true" in rsps.calls[0].request.url
+        client.answer_ask(a, "cevap", ("sig",))
+        body = json.loads(rsps.calls[1].request.body)
+        assert body == {
+            "content": [{"type": "text", "text": "q"}, {"type": "text", "text": "cevap"}],
+            "layout": [{"type": "ask", "blocks": [0], "attribution": {"type": "blog"}}],
+            "state": "published", "tags": "sig",
+        }

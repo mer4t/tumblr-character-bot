@@ -19,7 +19,7 @@ from .actions import (
 from .brain import TR_TZ, LLMError, LLMUnavailable
 from .config import Config
 from .npf import Mention
-from .posts import PostRef, parse_post_url, post_context_from_api
+from .posts import PostRef, ask_context, parse_post_url, post_context_from_api
 from .state import State
 from .tumblr_client import TumblrError
 
@@ -295,6 +295,84 @@ def handle_conversations(tumblr, brain, state: State, cfg: Config, now: int) -> 
 
     _drain([(key, found) for _, key, found in items], process, state, now, stats)
     return stats
+
+
+def _is_ask(post) -> bool:
+    return isinstance(post, dict) and bool(post.get("id_string")) and any(
+        isinstance(i, dict) and i.get("type") == "ask" for i in post.get("layout") or []
+    )
+
+
+def handle_asks(tumblr, brain, state: State, cfg: Config, now: int) -> RunStats:
+    """Answer asks waiting in the inbox. Answered asks leave the inbox; the ones the
+    bot leaves alone stay there for the owner, remembered by key."""
+    stats = RunStats()
+    try:
+        inbox = tumblr.asks()
+    except TumblrError:
+        stats.errors += 1
+        return stats
+    asks = [p for p in inbox if _is_ask(p)]
+    asks.sort(key=lambda p: p.get("timestamp") if isinstance(p.get("timestamp"), int) else 0)
+    items = [(state.key("ask", p["id_string"]), p) for p in asks]
+    _drain(items, lambda p: _process_ask(tumblr, brain, state, cfg, now, p, stats),
+           state, now, stats)
+    return stats
+
+
+def _process_ask(tumblr, brain, state, cfg, now, ask, stats) -> bool:
+    """Returns True if the ask should be marked handled."""
+    # Anonymous asks carry the name "Anonymous" but no URL.
+    asker = ask.get("asking_name") if ask.get("asking_url") else None
+    asker = asker if isinstance(asker, str) and asker else None
+    if asker is not None:
+        if not state.blog_allowed(asker, cfg.per_blog_limit) or not state.tagger_budget_left(
+            asker, TAGGER_BUDGET_FACTOR * cfg.per_blog_limit
+        ):
+            stats.skipped += 1
+            return True
+    if not (state.can_publish(cfg.daily_limit)
+            and state.claude_budget_left(CLAUDE_BUDGET_FACTOR * cfg.daily_limit)):
+        raise OwnDailyLimit
+    try:
+        ctx = ask_context(ask, asker)
+    except (KeyError, TypeError):
+        stats.skipped += 1
+        return True
+    state.record_claude_call(asker)
+    try:
+        decision = brain.decide(ctx, trigger="ask", tagger=asker, tagger_is_author=True)
+    except LLMUnavailable as e:
+        state.refund_claude_call(asker)
+        stats.errors += 1
+        raise StopRun from e
+    except LLMError:
+        stats.errors += 1
+        return False
+    if decision.action == "skip":
+        stats.skipped += 1
+        return True
+    if decision.action == "sensitive":
+        # Not answered publicly: the owner gets the suggestion as a draft and decides.
+        note = f"soruya önerilen cevap ({ctx.text[:200]}): {decision.comment}"
+        try:
+            tumblr.create_draft_note(note)
+            stats.drafted += 1
+        except TumblrError:
+            stats.errors += 1
+        return True
+    state.record_publish(asker)
+    try:
+        tumblr.answer_ask(ask, decision.comment, _reblog_tags(cfg.reblog_tags, decision.tags))
+    except TumblrError as e:
+        if 400 <= e.status < 500:
+            state.refund_publish(asker)
+        if e.status == 403 and e.subcode == DAILY_LIMIT_SUBCODE:
+            raise StopRun from e
+        stats.errors += 1
+        return True  # never risk answering twice
+    stats.published += 1
+    return True
 
 
 def handle_original(tumblr, brain, state: State, cfg: Config, now: int) -> RunStats:
