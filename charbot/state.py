@@ -20,6 +20,7 @@ class State:
     handled: dict[str, int] = field(default_factory=dict)
     notifications_since: int | None = None
     likes_since: int | None = None
+    tagged_since: int | None = None
     day: str = ""
     published_today: int = 0
     per_blog_today: dict[str, int] = field(default_factory=dict)
@@ -114,6 +115,7 @@ def load_state(path: Path, secret: str) -> State:
         handled=dict(data.get("handled", {})),
         notifications_since=data.get("notifications_since"),
         likes_since=data.get("likes_since"),
+        tagged_since=data.get("tagged_since"),
         day=data.get("day", ""),
         published_today=int(data.get("published_today", 0)),
         per_blog_today=dict(data.get("per_blog_today", {})),

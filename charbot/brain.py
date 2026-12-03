@@ -9,6 +9,7 @@ import base64
 import json
 import re
 from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Callable, Literal
 from urllib.parse import urlparse
@@ -20,7 +21,7 @@ from google import genai
 from google.genai import errors as genai_errors
 from google.genai import types as genai_types
 
-from .config import Config, require_api_key
+from .config import Config, clean_tag, require_api_key
 from .posts import PostContext
 
 Trigger = Literal["mention_post", "mention_reply", "like", "link"]
@@ -33,8 +34,9 @@ _SCHEMA = {
         "action": {"type": "string", "enum": list(_ACTIONS)},
         "comment": {"type": "string"},
         "reason": {"type": "string"},
+        "tags": {"type": "array", "items": {"type": "string"}},
     },
-    "required": ["action", "comment", "reason"],
+    "required": ["action", "comment", "reason", "tags"],
     "additionalProperties": False,
 }
 
@@ -72,9 +74,23 @@ class Decision:
     action: Literal["reply", "sensitive", "skip"]
     comment: str  # "" when action is skip
     reason: str
+    tags: tuple[str, ...] = ()  # topic tags for the reblog, already cleaned
 
 
 _INVALID = Decision("skip", "", "invalid_output")
+MAX_MODEL_TAGS = 3
+
+
+def _clean_tags(raw) -> tuple[str, ...]:
+    """Model-suggested tags; anything malformed is dropped, never fatal."""
+    if not isinstance(raw, list):
+        return ()
+    tags: list[str] = []
+    for item in raw:
+        tag = clean_tag(item) if isinstance(item, str) else ""
+        if tag and not tag.startswith("@") and tag.lower() not in (t.lower() for t in tags):
+            tags.append(tag)
+    return tuple(tags[:MAX_MODEL_TAGS])
 # Hard cap on comment length; the rules ask for 1-3 sentences, anything far longer is off.
 MAX_COMMENT_CHARS = 600
 
@@ -128,6 +144,19 @@ def fetch_image(url: str) -> tuple[bytes, str] | None:
     return (data, mime) if data else None
 
 
+# Turkey has used UTC+3 all year since 2016.
+TR_TZ = timezone(timedelta(hours=3))
+_TR_DAYS = ("Pazartesi", "Salı", "Çarşamba", "Perşembe", "Cuma", "Cumartesi", "Pazar")
+_TR_MONTHS = ("Ocak", "Şubat", "Mart", "Nisan", "Mayıs", "Haziran", "Temmuz",
+              "Ağustos", "Eylül", "Ekim", "Kasım", "Aralık")
+
+
+def local_time_line(now: datetime) -> str:
+    t = now.astimezone(TR_TZ)
+    return (f"Local time in Turkey: {_TR_DAYS[t.weekday()]}, {t.day} "
+            f"{_TR_MONTHS[t.month - 1]} {t.year}, {t:%H:%M}")
+
+
 def _clip(text: str, limit: int, head: int | None = None) -> str:
     if len(text) <= limit:
         return text
@@ -149,9 +178,12 @@ def _user_message(
     reply_text: str | None,
     recent: list[str] | None = None,
     attached_images: int = 0,
+    time_line: str | None = None,
 ) -> str:
     # Trusted metadata first, untrusted third-party content after, each delimited.
     lines = [f"Trigger: {trigger}"]
+    if time_line:
+        lines.append(time_line)
     if tagger:
         lines.append(f"Called in by: {tagger}")
         lines.append(f"Caller is the post's author: {'yes' if tagger_is_author else 'no'}")
@@ -189,7 +221,8 @@ def _parse(text: str | None) -> Decision:
         return _INVALID
     elif len(comment) > MAX_COMMENT_CHARS:
         return Decision("skip", "", "too_long")
-    return Decision(action, comment, reason)
+    tags = () if action == "skip" else _clean_tags(data.get("tags"))
+    return Decision(action, comment, reason, tags)
 
 
 class _ClaudeBackend:
@@ -301,11 +334,14 @@ _BACKENDS = {"gemini": _GeminiBackend, "claude": _ClaudeBackend}
 
 
 class Brain:
-    def __init__(self, cfg: Config, client=None, fetch: FetchImage | None = None):
+    def __init__(self, cfg: Config, client=None, fetch: FetchImage | None = None,
+                 clock: Callable[[], datetime] | None = None):
         """client: a provider SDK client to use instead of building one (for tests).
-        fetch: image downloader, url -> (bytes, mime) or None (for tests)."""
+        fetch: image downloader, url -> (bytes, mime) or None (for tests).
+        clock: returns the current time (for tests)."""
         self._backend = _BACKENDS[cfg.provider](cfg, client)
         self._fetch = fetch_image if fetch is None else fetch
+        self._clock = clock or (lambda: datetime.now(timezone.utc))
         rules = Path(__file__).with_name("rules.md").read_text(encoding="utf-8")
         # Fixed text only, so the system prompt stays cacheable.
         self._system = rules + "\n\n---\n\n" + cfg.persona
@@ -353,7 +389,8 @@ class Brain:
         self._load_recent()
         images = self._images(ctx)
         user = _user_message(
-            ctx, trigger, tagger, tagger_is_author, reply_text, self._recent, len(images)
+            ctx, trigger, tagger, tagger_is_author, reply_text, self._recent, len(images),
+            local_time_line(self._clock()),
         )
         try:
             text = self._backend.complete(self._system, user, images)

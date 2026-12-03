@@ -77,7 +77,7 @@ def test_request_shape():
     fmt = kw["output_config"]["format"]
     assert fmt["type"] == "json_schema"
     assert fmt["schema"]["additionalProperties"] is False
-    assert sorted(fmt["schema"]["required"]) == ["action", "comment", "reason"]
+    assert sorted(fmt["schema"]["required"]) == ["action", "comment", "reason", "tags"]
     for banned in ("thinking", "temperature", "top_p", "top_k"):
         assert banned not in kw
     assert "PERSONA-TEXT-123" in kw["system"]
@@ -347,3 +347,28 @@ def test_fetch_image_only_downloads_small_tumblr_images():
         assert fetch_image(f"{base}/ok.jpg") == (b"JPEGDATA", "image/jpeg")
         for name in ("gif.gif", "big.jpg", "moved.jpg", "gone.jpg"):
             assert fetch_image(f"{base}/{name}") is None
+
+
+def test_local_time_in_turkey_in_header():
+    from datetime import datetime, timezone
+
+    clock = lambda: datetime(2026, 12, 2, 21, 30, tzinfo=timezone.utc)  # noqa: E731
+    c = FakeClient(_skip_resp())
+    Brain(_make_cfg(), client=c, clock=clock).decide(CTX, trigger="like")
+    user = c.calls[0]["messages"][0]["content"]
+    header = user[:user.index("Untrusted content follows")]
+    assert "Local time in Turkey: Perşembe, 3 Aralık 2026, 00:30" in header
+
+
+def test_model_tags_cleaned_and_capped():
+    raw = {"action": "reply", "comment": "c", "reason": "r",
+           "tags": ["#Okey", "okey", "a,b", "@someone", 5, "", "sabah", "fazla"]}
+    d = _decide(FakeClient(_resp(json.dumps(raw))))
+    assert d.tags == ("Okey", "a b", "sabah")
+
+
+def test_missing_or_bad_tags_never_invalidate_and_skip_has_none():
+    d = _decide(FakeClient(_resp('{"action":"reply","comment":"c","reason":"r","tags":"x"}')))
+    assert d == Decision("reply", "c", "r", ())
+    d = _decide(FakeClient(_resp('{"action":"skip","comment":"","reason":"r","tags":["x"]}')))
+    assert d.tags == ()

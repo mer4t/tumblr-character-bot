@@ -132,3 +132,19 @@ def test_config_model_defaults_follow_provider_when_built_directly():
     assert Config(**base).model == "gemini-3.8-flash"
     assert Config(**base, provider="claude").model == "claude-opus-5-5"
     assert Config(**base, provider="claude", model="x").model == "x"
+
+
+def test_tag_and_pacing_settings():
+    from charbot.config import load_config
+
+    env = {"TUMBLR_BLOG": "b", "TUMBLR_CONSUMER_KEY": "k", "TUMBLR_CONSUMER_SECRET": "s",
+           "TUMBLR_OAUTH_TOKEN": "t", "TUMBLR_OAUTH_SECRET": "o", "PERSONA": "p",
+           "REBLOG_TAGS": "#Sig  Tag, okey,,sig tag", "TRIGGER_TAG": " #CallTag ",
+           "LIKES_PER_RUN": "1"}
+    c = load_config(env)
+    assert c.reblog_tags == ("Sig Tag", "okey")
+    assert c.trigger_tag == "calltag"
+    assert c.likes_per_run == 1
+    plain = load_config({k: v for k, v in env.items()
+                         if k not in ("REBLOG_TAGS", "TRIGGER_TAG", "LIKES_PER_RUN")})
+    assert plain.reblog_tags == () and plain.trigger_tag == "" and plain.likes_per_run == 2

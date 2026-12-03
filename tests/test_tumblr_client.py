@@ -178,3 +178,20 @@ def test_recent_comments_returns_own_reblog_text(client):
         assert client.recent_comments(limit=7) == ["newest", "older two"]
         q = rsps.calls[0].request.url
         assert "npf=true" in q and "limit=7" in q
+
+
+def test_reblog_sends_tags_and_tagged_lists_posts(client):
+    import responses as r
+
+    parent = PostContext("pb", "t:pu", "123", "rk", "pb: hi", [], False)
+    with r.RequestsMock() as rsps:
+        rsps.add(r.POST, f"{BASE}/blog/ownblog/posts", json=ok({"id": "1"}))
+        rsps.add(r.POST, f"{BASE}/blog/ownblog/posts", json=ok({"id": "2"}))
+        rsps.add(r.GET, f"{BASE}/tagged", json=ok([{"id": 1}]))
+        client.reblog(parent, [], "published", tags=("sig tag", "okey"))
+        client.reblog(parent, [], "published")
+        assert client.tagged("calltag") == [{"id": 1}]
+        first = json.loads(rsps.calls[0].request.body)
+        second = json.loads(rsps.calls[1].request.body)
+        assert first["tags"] == "sig tag,okey" and "tags" not in second
+        assert "tag=calltag" in rsps.calls[2].request.url

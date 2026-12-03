@@ -71,7 +71,7 @@ class FakeTumblr:
     def blog_info(self, blog):
         return {"name": blog, "uuid": f"t:{blog}", "url": f"https://{blog}.tumblr.com/"}
 
-    def reblog(self, parent, content, state):
+    def reblog(self, parent, content, state, tags=()):
         if self.reblog_exc:
             raise self.reblog_exc
         self.reblogs.append((parent, content, state))
@@ -636,3 +636,127 @@ def test_repeated_llm_unavailable_runs_keep_likes_pending(exc):
     assert s.likes_since == SINCE
     assert s.attempts == {} and s.claude_calls_today == 0
     assert not s.is_handled(s.key("like", "mossyfern", "5"))
+
+
+def _likes(n):
+    return [
+        {"blog_name": f"blog{i}", "id_string": str(500 + i), "liked_timestamp": SINCE + 10 + i}
+        for i in range(n)
+    ]
+
+
+def test_likes_per_run_spreads_replies_over_runs():
+    from dataclasses import replace
+
+    s = mstate()
+    t = FakeTumblr(likes=_likes(5))
+    c = replace(cfg(), likes_per_run=2)
+    stats = handle_likes(t, FakeBrain(), s, c, NOW)
+    assert stats.published == 2 and stats.seen == 2
+    assert s.likes_since == SINCE + 11
+    handle_likes(t, FakeBrain(), s, c, NOW)
+    handle_likes(t, FakeBrain(), s, c, NOW)
+    assert [r[0].post_id for r in t.reblogs] == ["500", "501", "502", "503", "504"]
+    assert s.likes_since == SINCE + 14
+
+
+def test_likes_per_run_zero_means_no_cap_and_skips_do_not_count():
+    from dataclasses import replace
+
+    class SkipFirst(FakeBrain):
+        def decide(self, ctx, **kwargs):
+            self.calls.append(ctx)
+            return Decision("skip", "", "r") if len(self.calls) == 1 else REPLY
+
+    s = mstate()
+    t = FakeTumblr(likes=_likes(3))
+    handle_likes(t, SkipFirst(), s, replace(cfg(), likes_per_run=1), NOW)
+    assert [r[0].post_id for r in t.reblogs] == ["501"]  # the skip did not use the slot
+    s2 = mstate()
+    t2 = FakeTumblr(likes=_likes(4))
+    handle_likes(t2, FakeBrain(), s2, replace(cfg(), likes_per_run=0), NOW)
+    assert len(t2.reblogs) == 4
+
+
+class TaggedTumblr(FakeTumblr):
+    def __init__(self, tagged=(), tagged_exc=None, **kw):
+        super().__init__(**kw)
+        self._tagged = list(tagged)
+        self.tagged_exc = tagged_exc
+        self.tagged_calls = []
+
+    def tagged(self, tag):
+        self.tagged_calls.append(tag)
+        if self.tagged_exc:
+            raise self.tagged_exc
+        return self._tagged
+
+
+def tcfg(**kw):
+    from dataclasses import replace
+
+    return replace(cfg(**kw), trigger_tag="calltag")
+
+
+def tpost(blog, post_id, ts=SINCE + 10):
+    return {"blog_name": blog, "id_string": post_id, "timestamp": ts}
+
+
+def tstate():
+    return State(secret="s", tagged_since=SINCE)
+
+
+def test_tagged_posts_answered_like_mentions_by_author():
+    from charbot.handlers import handle_tagged
+
+    s = tstate()
+    t = TaggedTumblr(tagged=[tpost("bee", "2", SINCE + 20), tpost("ant", "1", SINCE + 10)])
+    b = FakeBrain()
+    stats = handle_tagged(t, b, s, tcfg(), NOW)
+    assert t.tagged_calls == ["calltag"]
+    assert [r[0].post_id for r in t.reblogs] == ["1", "2"]  # oldest first
+    assert stats.seen == 2 and stats.published == 2
+    _, kw = b.calls[0]
+    assert kw["trigger"] == "mention_post" and kw["tagger"] == "ant" and kw["tagger_is_author"]
+    # answered once only
+    stats = handle_tagged(t, b, s, tcfg(), NOW)
+    assert stats.seen == 0 and len(t.reblogs) == 2
+
+
+def test_tagged_skips_old_own_and_malformed_and_respects_per_blog_limit():
+    from charbot.handlers import handle_tagged
+
+    s = tstate()
+    t = TaggedTumblr(tagged=[
+        tpost("old", "1", SINCE - 5),
+        tpost("ownblog", "2"),
+        {"blog_name": "x"}, "junk",
+        tpost("spam", "3"), tpost("spam", "4"), tpost("spam", "5"),
+    ])
+    stats = handle_tagged(t, FakeBrain(), s, tcfg(per_blog_limit=2), NOW)
+    assert [r[0].post_id for r in t.reblogs] == ["3", "4"]
+    assert stats.skipped == 4  # 2 malformed, own blog, third spam post
+
+
+def test_tagged_off_without_tag_and_first_run_only_sets_cursor():
+    from charbot.handlers import handle_tagged
+
+    t = TaggedTumblr(tagged=[tpost("ant", "1")])
+    s = State(secret="s")
+    assert handle_tagged(t, FakeBrain(), s, cfg(), NOW).seen == 0
+    assert t.tagged_calls == [] and s.tagged_since is None
+    handle_tagged(t, FakeBrain(), s, tcfg(), NOW)
+    assert s.tagged_since == NOW and t.tagged_calls == []
+
+
+def test_tagged_fetch_error_and_llm_stop():
+    from charbot.handlers import handle_tagged
+
+    s = tstate()
+    stats = handle_tagged(TaggedTumblr(tagged_exc=TumblrError(500)), FakeBrain(), s, tcfg(), NOW)
+    assert stats.errors == 1
+    t = TaggedTumblr(tagged=[tpost("ant", "1")])
+    stats = handle_tagged(t, FakeBrain(exc=LLMRateLimited("q")), s, tcfg(), NOW)
+    assert stats.stopped and t.reblogs == []
+    stats = handle_tagged(t, FakeBrain(), s, tcfg(), NOW)
+    assert [r[0].post_id for r in t.reblogs] == ["1"]

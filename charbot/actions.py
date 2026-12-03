@@ -52,6 +52,18 @@ CLAUDE_BUDGET_FACTOR = 3
 TAGGER_BUDGET_FACTOR = 2
 
 
+MAX_REBLOG_TAGS = 6
+
+
+def _reblog_tags(fixed: tuple[str, ...], suggested: tuple[str, ...]) -> tuple[str, ...]:
+    """Configured tags first, then the model's topic tags, without duplicates."""
+    tags: list[str] = []
+    for tag in (*fixed, *suggested):
+        if tag.lower() not in (t.lower() for t in tags):
+            tags.append(tag)
+    return tuple(tags[:MAX_REBLOG_TAGS])
+
+
 def _post_url(ctx: PostContext) -> str:
     return f"https://www.tumblr.com/{ctx.blog_name}/{ctx.post_id}"
 
@@ -153,8 +165,9 @@ def act(
 
     content = build_comment_content(decision.comment, mention)
     publish = decision.action == "reply" and trigger != "link"
+    tags = _reblog_tags(cfg.reblog_tags, decision.tags)
     return _submit(
-        lambda: tumblr.reblog(ctx, content, "published" if publish else "draft"),
+        lambda: tumblr.reblog(ctx, content, "published" if publish else "draft", tags=tags),
         outcome="published" if publish else "drafted",
         charge=publish,
         charge_blog=charge_blog,

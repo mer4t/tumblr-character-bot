@@ -109,16 +109,23 @@ class TumblrClient:
         post_id = resp.get("id") if isinstance(resp, dict) else None
         return "" if post_id is None else str(post_id)
 
-    def reblog(self, parent: PostContext, content: list[dict], state: str) -> str:
-        return self._create(
-            {
-                "parent_tumblelog_uuid": parent.blog_uuid,
-                "parent_post_id": parent.post_id,
-                "reblog_key": parent.reblog_key,
-                "content": content,
-                "state": state,
-            }
-        )
+    def reblog(self, parent: PostContext, content: list[dict], state: str,
+               tags: tuple[str, ...] = ()) -> str:
+        body = {
+            "parent_tumblelog_uuid": parent.blog_uuid,
+            "parent_post_id": parent.post_id,
+            "reblog_key": parent.reblog_key,
+            "content": content,
+            "state": state,
+        }
+        if tags:
+            body["tags"] = ",".join(tags)
+        return self._create(body)
+
+    def tagged(self, tag: str) -> list[dict]:
+        """Newest public posts carrying the tag."""
+        resp = self._request("GET", "/tagged", params={"tag": tag})
+        return list(resp) if isinstance(resp, list) else []
 
     def create_draft_note(self, text: str) -> str:
         return self._create({"content": [{"type": "text", "text": text}], "state": "draft"})

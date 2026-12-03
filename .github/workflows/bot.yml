@@ -39,6 +39,9 @@ jobs:
           MODEL: ${{ vars.MODEL }}
           DAILY_LIMIT: ${{ vars.DAILY_LIMIT }}
           PER_BLOG_LIMIT: ${{ vars.PER_BLOG_LIMIT }}
+          LIKES_PER_RUN: ${{ vars.LIKES_PER_RUN }}
+          REBLOG_TAGS: ${{ vars.REBLOG_TAGS }}
+          TRIGGER_TAG: ${{ vars.TRIGGER_TAG }}
       - name: Commit state
         if: ${{ !cancelled() }}
         run: |

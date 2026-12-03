@@ -92,7 +92,7 @@ def test_request_shape():
     assert config.response_mime_type == "application/json"
     schema = config.response_json_schema
     assert schema["additionalProperties"] is False
-    assert sorted(schema["required"]) == ["action", "comment", "reason"]
+    assert sorted(schema["required"]) == ["action", "comment", "reason", "tags"]
     assert schema["properties"]["action"]["enum"] == ["reply", "sensitive", "skip"]
     assert "PERSONA-TEXT-123" in config.system_instruction
     assert "added automatically" in config.system_instruction  # rules.md is included
@@ -263,7 +263,7 @@ def test_real_sdk_request_wire_format_offline():
     assert "POST-BODY-TEXT" in body["contents"][0]["parts"][0]["text"]
     gen = body["generationConfig"]
     assert gen["responseMimeType"] == "application/json"
-    assert gen["responseJsonSchema"]["required"] == ["action", "comment", "reason"]
+    assert gen["responseJsonSchema"]["required"] == ["action", "comment", "reason", "tags"]
 
 
 def test_images_sent_to_gemini_as_labelled_parts():

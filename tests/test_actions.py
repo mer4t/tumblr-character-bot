@@ -22,7 +22,7 @@ class FakeTumblr:
         self.bot_state = bot_state
         self.published_at_post = None
 
-    def reblog(self, parent, content, state):
+    def reblog(self, parent, content, state, tags=()):
         if self.bot_state is not None:
             self.published_at_post = self.bot_state.published_today
         if self.reblog_exc:
@@ -332,3 +332,24 @@ def test_actions_does_not_import_provider_sdks():
 
     src = Path(actions_module.__file__).read_text(encoding="utf-8")
     assert "anthropic" not in src and "google" not in src
+
+
+def test_reblog_tags_are_config_then_model_without_duplicates():
+    from dataclasses import replace
+
+    from charbot.actions import _reblog_tags
+
+    assert _reblog_tags(("Sig", "okey"), ("OKEY", "sabah")) == ("Sig", "okey", "sabah")
+    assert len(_reblog_tags(tuple("abcd"), tuple("efgh"))) == 6
+
+    class TagTumblr(FakeTumblr):
+        def reblog(self, parent, content, state, tags=()):
+            self.sent_tags = tags
+            return super().reblog(parent, content, state, tags)
+
+    t = TagTumblr()
+    b = FakeBrain(Decision("reply", "nice", "ok", ("sabah",)))
+    c = replace(make_cfg(), reblog_tags=("sig",))
+    act(tumblr=t, brain=b, state=State(secret="s"), cfg=c, ctx=make_ctx(), trigger="like",
+        stats=RunStats(), now=1)
+    assert t.sent_tags == ("sig", "sabah")

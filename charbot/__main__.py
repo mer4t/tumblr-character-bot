@@ -11,7 +11,13 @@ from . import local_tools
 from .actions import RunStats
 from .brain import Brain
 from .config import ConfigError, load_config
-from .handlers import HANDLED_WINDOW_DAYS, handle_likes, handle_link, handle_mentions
+from .handlers import (
+    HANDLED_WINDOW_DAYS,
+    handle_likes,
+    handle_link,
+    handle_mentions,
+    handle_tagged,
+)
 from .state import load_state, save_state
 from .tumblr_client import TumblrClient
 
@@ -40,15 +46,17 @@ def _run(args) -> int:
         if args.command == "link":
             print(handle_link(args.url, tumblr, brain, state, cfg, now).summary("link"))
         else:
-            mentions = handle_mentions(tumblr, brain, state, cfg, now)
-            print(mentions.summary("mentions"))
-            # If mentions hit the daily limit, likes are not attempted; the likes
-            # line is still printed (all zeros) so the output shape is stable.
-            if mentions.stopped:
-                likes = RunStats()
-            else:
-                likes = handle_likes(tumblr, brain, state, cfg, now)
-            print(likes.summary("likes"))
+            # Each step runs only if the one before did not stop (daily limit, LLM
+            # unavailable); every line is still printed so the output shape is stable.
+            stopped = False
+            for label, handler in (
+                ("mentions", handle_mentions),
+                ("tagged", handle_tagged),
+                ("likes", handle_likes),
+            ):
+                stats = RunStats() if stopped else handler(tumblr, brain, state, cfg, now)
+                stopped = stopped or stats.stopped
+                print(stats.summary(label))
     finally:
         # Save even when something went wrong midway; handlers mark items as they go.
         state.prune(now, max_age_days=HANDLED_WINDOW_DAYS)

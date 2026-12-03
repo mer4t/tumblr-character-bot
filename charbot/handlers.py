@@ -139,41 +139,96 @@ def handle_mentions(tumblr, brain, state: State, cfg: Config, now: int) -> RunSt
         else:
             valid.append(n)
     cutoff = max(state.notifications_since, now - HANDLED_WINDOW_DAYS * 86400)
+    items = [
+        (state.key("notif", str(n["id"])), n)
+        for n in sorted(valid, key=lambda n: n["timestamp"])
+        if n["timestamp"] >= cutoff
+    ]
+    _drain(items, lambda n: _process_mention(tumblr, brain, state, cfg, now, n, stats),
+           state, now, stats)
+    return stats
+
+
+def _drain(items, process, state: State, now: int, stats: RunStats) -> None:
+    """Shared loop for mention-like items: (key, item) pairs, oldest first."""
     own_cap = False
-    for notification in sorted(valid, key=lambda n: n["timestamp"]):
-        if notification["timestamp"] < cutoff:
-            continue
-        notif_key = state.key("notif", str(notification["id"]))
-        if state.is_handled(notif_key):
+    for key, item in items:
+        if state.is_handled(key):
             continue
         stats.seen += 1
         if own_cap:
             # Our own cap is reached: mentions are dropped, never carried to the next day.
             stats.skipped += 1
-            state.mark_handled(notif_key, now)
+            state.mark_handled(key, now)
             continue
         try:
-            handled = _process_mention(tumblr, brain, state, cfg, now, notification, stats)
+            handled = process(item)
         except OwnDailyLimit:
             own_cap = stats.stopped = True
             stats.skipped += 1
             handled = True
         except StopRun:
             stats.stopped = True
-            return stats
+            return
         except Exception:  # noqa: BLE001 - one bad item must not end the run
             stats.errors += 1
             handled = False
         if handled:
-            state.mark_handled(notif_key, now)
+            state.mark_handled(key, now)
         else:
-            _give_up_after_failure(state, notif_key, now)
+            _give_up_after_failure(state, key, now)
+
+
+def _tagged_ref(post) -> tuple[PostRef, int] | None:
+    if not isinstance(post, dict):
+        return None
+    blog, ts = post.get("blog_name"), post.get("timestamp")
+    post_id = post.get("id_string") or post.get("id")
+    if not isinstance(blog, str) or not blog or not isinstance(ts, int):
+        return None
+    if not isinstance(post_id, (str, int)) or post_id == "":
+        return None
+    return PostRef(blog, str(post_id)), ts
+
+
+def handle_tagged(tumblr, brain, state: State, cfg: Config, now: int) -> RunStats:
+    """Posts carrying the trigger hashtag are treated like a mention by their author.
+    A fallback for accounts whose @mentions Tumblr does not notify."""
+    stats = RunStats()
+    if not cfg.trigger_tag:
+        return stats
+    if state.tagged_since is None:
+        state.tagged_since = now
+        return stats
+    try:
+        posts = tumblr.tagged(cfg.trigger_tag)
+    except TumblrError:
+        stats.errors += 1
+        return stats
+    cutoff = max(state.tagged_since, now - HANDLED_WINDOW_DAYS * 86400)
+    refs = []
+    for post in posts:
+        got = _tagged_ref(post)
+        if got is None:
+            stats.skipped += 1
+        elif got[1] >= cutoff:
+            refs.append(got)
+    items = [
+        (state.key("tagged", ref.blog, ref.post_id), MentionTarget(ref, ref.blog, None, False))
+        for ref, _ in sorted(refs, key=lambda r: r[1])
+    ]
+    _drain(items, lambda t: _process_target(tumblr, brain, state, cfg, now, t, stats),
+           state, now, stats)
     return stats
 
 
 def _process_mention(tumblr, brain, state, cfg, now, notification, stats) -> bool:
     """Returns True if the notification should be marked handled."""
-    target = mention_target(notification)
+    return _process_target(tumblr, brain, state, cfg, now, mention_target(notification), stats)
+
+
+def _process_target(tumblr, brain, state, cfg, now, target, stats) -> bool:
+    """Returns True if the item should be marked handled."""
     if target is None or is_own_blog(target.tagger, cfg):
         stats.skipped += 1
         return True
@@ -254,6 +309,8 @@ def handle_likes(tumblr, brain, state: State, cfg: Config, now: int) -> RunStats
         if like_key is not None and state.is_handled(like_key):
             handled = True
         else:
+            if 0 < cfg.likes_per_run <= stats.published + stats.drafted:
+                break  # enough answered this run; the cursor keeps the rest for later
             stats.seen += 1
             handled = _process_like(tumblr, brain, state, cfg, now, ref, like_key, stats)
             if handled is None:

@@ -43,6 +43,13 @@ class Config:
     anthropic_api_key: str = ""
     daily_limit: int = 30
     per_blog_limit: int = 3
+    # Liked posts answered per run (0 = no cap); the rest wait for the next runs, so
+    # replies trickle out instead of arriving in a burst.
+    likes_per_run: int = 2
+    # Tags added to every reblog (e.g. a signature tag), and a hashtag that calls the
+    # bot in like a mention does. Both come from repo variables, never from code.
+    reblog_tags: tuple[str, ...] = ()
+    trigger_tag: str = ""
     state_path: Path = Path("state.json")
 
     def __post_init__(self) -> None:
@@ -62,6 +69,21 @@ def _int(env: Mapping[str, str], name: str, default: int) -> int:
         return int(raw)
     except ValueError:
         raise ConfigError(f"{name} must be an integer") from None
+
+
+def clean_tag(raw: str) -> str:
+    """A Tumblr tag: no leading '#', no commas (the API separator), single spaces."""
+    tag = " ".join(raw.replace(",", " ").split()).lstrip("#").strip()
+    return tag[:40]
+
+
+def _tags(raw: str | None) -> tuple[str, ...]:
+    tags = []
+    for part in (raw or "").split(","):
+        tag = clean_tag(part)
+        if tag and tag.lower() not in (t.lower() for t in tags):
+            tags.append(tag)
+    return tuple(tags)
 
 
 def _persona(env: Mapping[str, str]) -> str:
@@ -109,6 +131,9 @@ def load_config(env: Mapping[str, str] | None = None) -> Config:
         anthropic_api_key=env.get("ANTHROPIC_API_KEY") or "",
         daily_limit=_int(env, "DAILY_LIMIT", Config.daily_limit),
         per_blog_limit=_int(env, "PER_BLOG_LIMIT", Config.per_blog_limit),
+        likes_per_run=_int(env, "LIKES_PER_RUN", Config.likes_per_run),
+        reblog_tags=_tags(env.get("REBLOG_TAGS")),
+        trigger_tag=clean_tag(env.get("TRIGGER_TAG") or "").lower(),
         state_path=Path(env.get("STATE_PATH") or Config.state_path),
     )
     # Locally the key is only needed once the LLM is used (see require_api_key); in
