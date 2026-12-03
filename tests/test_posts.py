@@ -80,3 +80,41 @@ def test_post_context_non_list_content_and_trail():
 def test_post_context_rejects_non_dict_post():
     with pytest.raises(TypeError):
         post_context_from_api([])
+
+
+def _img(width, url=None, kind="image/jpeg", **extra):
+    return {"type": kind, "width": width, "url": url or f"https://64.media.tumblr.com/x/s{width}.jpg", **extra}
+
+
+def test_image_urls_pick_mid_size_and_number_across_trail():
+    post = {
+        "blog_name": "b", "id_string": "1",
+        "trail": [{"blog": {"name": "first"}, "content": [
+            {"type": "image", "media": [_img(1280), _img(640), _img(400), _img(75)]},
+        ]}],
+        "content": [
+            {"type": "text", "text": "hi"},
+            {"type": "image", "media": [_img(500), _img(250)], "alt_text": "a cat"},
+        ],
+    }
+    ctx = post_context_from_api(post)
+    assert ctx.image_urls == (
+        "https://64.media.tumblr.com/x/s640.jpg",
+        "https://64.media.tumblr.com/x/s500.jpg",
+    )
+    assert "first: [görsel 1]" in ctx.text
+    assert "b: hi [görsel 2: a cat]" in ctx.text
+
+
+def test_image_urls_large_only_gif_poster_and_bad_entries():
+    poster = {"type": "image/jpeg", "width": 480, "url": "https://64.media.tumblr.com/p.jpg"}
+    post = {"blog_name": "b", "id_string": "1", "content": [
+        {"type": "image", "media": [_img(2048), _img(1280)]},
+        {"type": "image", "media": [_img(480, kind="image/gif", poster=poster)]},
+        {"type": "image", "media": [_img(400, kind="image/gif")]},
+        {"type": "image", "media": [_img(400, url="http://64.media.tumblr.com/plain.jpg"), "junk", {}]},
+    ]}
+    ctx = post_context_from_api(post)
+    assert ctx.image_urls == ("https://64.media.tumblr.com/x/s1280.jpg", "https://64.media.tumblr.com/p.jpg")
+    assert ctx.text == "b: [görsel 1] [görsel 2] [görsel] [görsel]"
+    assert ctx.has_media

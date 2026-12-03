@@ -21,6 +21,8 @@ class PostContext:
     text: str
     tags: list[str]
     has_media: bool
+    # One URL per image block (a mid-size variant), in reading order; fetched later.
+    image_urls: tuple[str, ...] = ()
 
 
 _ID = re.compile(r"\d+$")
@@ -53,7 +55,30 @@ def _str(value) -> str:
     return value.strip() if isinstance(value, str) else ""
 
 
-def _flatten(blocks) -> tuple[str, bool]:
+_IMAGE_MIME = ("image/jpeg", "image/png", "image/webp")
+# Big enough to read, small enough to keep downloads and model input light.
+_IMAGE_TARGET_WIDTH = 640
+
+
+def _image_url(block: dict) -> str | None:
+    """Pick one still image from an NPF image block: the widest variant up to the
+    target width (else the smallest), or the poster frame of a GIF."""
+    candidates = []
+    for m in _dicts(block.get("media")):
+        poster = m.get("poster") if isinstance(m.get("poster"), dict) else None
+        if m.get("type") not in _IMAGE_MIME and poster is not None:
+            m = poster
+        url, width = m.get("url"), m.get("width")
+        if m.get("type") in _IMAGE_MIME and isinstance(url, str) and url.startswith("https://"):
+            candidates.append((width if isinstance(width, int) else 0, url))
+    if not candidates:
+        return None
+    fitting = [c for c in candidates if c[0] <= _IMAGE_TARGET_WIDTH]
+    return max(fitting)[1] if fitting else min(candidates)[1]
+
+
+def _flatten(blocks, images: list[str]) -> tuple[str, bool]:
+    """images collects image URLs across all parts, so "görsel N" numbers are global."""
     pieces: list[str] = []
     media = False
     for block in _dicts(blocks):
@@ -64,8 +89,13 @@ def _flatten(blocks) -> tuple[str, bool]:
                 pieces.append(text)
         elif kind == "image":
             media = True
+            n = len(images) + 1
+            url = _image_url(block)
+            if url:
+                images.append(url)
             alt = _str(block.get("alt_text"))
-            pieces.append(f"[görsel: {alt}]" if alt else "[görsel]")
+            label = f"görsel {n}" if url else "görsel"
+            pieces.append(f"[{label}: {alt}]" if alt else f"[{label}]")
         elif kind in _MEDIA_TYPES:
             media = True
     return " ".join(pieces), media
@@ -93,10 +123,11 @@ def post_context_from_api(post: dict) -> PostContext:
 
     lines: list[str] = []
     has_media = False
+    images: list[str] = []
     parts = [(_blog_name(t), t.get("content")) for t in _dicts(post.get("trail"))]
     parts.append((name, post.get("content")))
     for part_name, blocks in parts:
-        text, media = _flatten(blocks)
+        text, media = _flatten(blocks, images)
         has_media = has_media or media
         if text:
             lines.append(f"{part_name}: {text}")
@@ -109,4 +140,5 @@ def post_context_from_api(post: dict) -> PostContext:
         text="\n".join(lines),
         tags=[t for t in tags if isinstance(t, str)] if isinstance(tags, list) else [],
         has_media=has_media,
+        image_urls=tuple(images),
     )

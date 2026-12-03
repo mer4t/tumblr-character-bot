@@ -264,3 +264,14 @@ def test_real_sdk_request_wire_format_offline():
     gen = body["generationConfig"]
     assert gen["responseMimeType"] == "application/json"
     assert gen["responseJsonSchema"]["required"] == ["action", "comment", "reason"]
+
+
+def test_images_sent_to_gemini_as_labelled_parts():
+    ctx = PostContext("blog", "uuid", "1", "rk", "POST-BODY-TEXT", [], True,
+                      ("https://64.media.tumblr.com/1.jpg",))
+    c = FakeGemini(_resp('{"action":"skip","comment":"","reason":"r"}'))
+    Brain(_make_cfg(), client=c, fetch=lambda url: (b"JPEG", "image/jpeg")).decide(ctx, trigger="like")
+    parts = c.calls[0]["contents"]
+    assert "POST-BODY-TEXT" in parts[0].text
+    assert parts[1].text == "görsel 1:"
+    assert parts[2].inline_data.data == b"JPEG" and parts[2].inline_data.mime_type == "image/jpeg"
