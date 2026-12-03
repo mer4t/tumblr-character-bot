@@ -50,6 +50,8 @@ class Config:
     # bot in like a mention does. Both come from repo variables, never from code.
     reblog_tags: tuple[str, ...] = ()
     trigger_tag: str = ""
+    # Own (non-reblog) posts per day; 0 turns them off.
+    original_posts_per_day: int = 0
     state_path: Path = Path("state.json")
 
     def __post_init__(self) -> None:
@@ -134,6 +136,7 @@ def load_config(env: Mapping[str, str] | None = None) -> Config:
         likes_per_run=_int(env, "LIKES_PER_RUN", Config.likes_per_run),
         reblog_tags=_tags(env.get("REBLOG_TAGS")),
         trigger_tag=clean_tag(env.get("TRIGGER_TAG") or "").lower(),
+        original_posts_per_day=_int(env, "ORIGINAL_POSTS_PER_DAY", Config.original_posts_per_day),
         state_path=Path(env.get("STATE_PATH") or Config.state_path),
     )
     # Locally the key is only needed once the LLM is used (see require_api_key); in

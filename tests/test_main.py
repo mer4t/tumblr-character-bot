@@ -36,6 +36,9 @@ class FakeTumblr:
         self.recent_calls += 1
         return []
 
+    def recent_originals(self):
+        return []
+
 
 class FakeBrain:
     def __init__(self):
@@ -43,6 +46,9 @@ class FakeBrain:
 
     def set_recent_source(self, source):
         self.source = source
+
+    def set_originals_source(self, source):
+        self.originals_source = source
 
 
 def test_run_wires_recent_comments_lazily(env, monkeypatch):

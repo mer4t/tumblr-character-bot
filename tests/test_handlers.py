@@ -760,3 +760,166 @@ def test_tagged_fetch_error_and_llm_stop():
     assert stats.stopped and t.reblogs == []
     stats = handle_tagged(t, FakeBrain(), s, tcfg(), NOW)
     assert [r[0].post_id for r in t.reblogs] == ["1"]
+
+
+def reb(i, frm="lnefha", added="tamam abla", root="900", ts=SINCE + 10, target="ownblog"):
+    return {"id": i, "type": "reblog", "timestamp": ts, "from_tumblelog_name": frm,
+            "post_id": str(700 + i), "added_text": added, "target_tumblelog_name": target,
+            "target_post_id": "800", "target_root_post_id": root}
+
+
+def cstate():
+    return State(secret="s", conversations_since=SINCE)
+
+
+def test_conversation_answers_reblog_with_text_by_reblogging_it():
+    from charbot.handlers import handle_conversations
+
+    s = cstate()
+    t = FakeTumblr(notifications=[reb(2, ts=SINCE + 20, frm="bee"), reb(1)])
+    b = FakeBrain()
+    stats = handle_conversations(t, b, s, cfg(), NOW)
+    assert [(r[0].blog_name, r[0].post_id) for r in t.reblogs] == [("lnefha", "701"), ("bee", "702")]
+    assert stats.published == 2
+    _, kw = b.calls[0]
+    assert kw["trigger"] == "conversation" and kw["tagger"] == "lnefha" and kw["tagger_is_author"]
+    assert handle_conversations(t, b, s, cfg(), NOW).seen == 0  # each reblog answered once
+
+
+def test_conversation_ignores_plain_own_foreign_and_old_reblogs():
+    from charbot.handlers import handle_conversations
+
+    s = cstate()
+    t = FakeTumblr(notifications=[
+        reb(1, added=""), reb(2, added="  "), reb(3, frm="ownblog"),
+        reb(4, target="someoneelse"), reb(5, ts=SINCE - 1),
+        {"id": 6, "type": "like", "timestamp": SINCE + 10}, "junk",
+    ])
+    stats = handle_conversations(t, FakeBrain(), s, cfg(), NOW)
+    assert t.reblogs == [] and stats.seen == 0
+
+
+def test_conversation_caps_replies_per_person_per_thread():
+    from charbot.handlers import MAX_THREAD_REPLIES, handle_conversations
+
+    s = cstate()
+    notes = [reb(i, root="900", ts=SINCE + 10 + i) for i in range(1, 5)]
+    notes.append(reb(9, root="901", ts=SINCE + 30))
+    t = FakeTumblr(notifications=notes)
+    stats = handle_conversations(t, FakeBrain(), s, cfg(per_blog_limit=10), NOW)
+    assert len(t.reblogs) == MAX_THREAD_REPLIES + 1  # two in thread 900, one in 901
+    assert stats.skipped == 4 - MAX_THREAD_REPLIES
+
+
+def test_conversation_skip_does_not_use_a_thread_slot():
+    from charbot.handlers import handle_conversations
+
+    class SkipFirst(FakeBrain):
+        def decide(self, ctx, **kwargs):
+            self.calls.append(ctx)
+            return Decision("skip", "", "r") if len(self.calls) == 1 else REPLY
+
+    s = cstate()
+    t = FakeTumblr(notifications=[reb(i, ts=SINCE + 10 + i) for i in range(1, 4)])
+    handle_conversations(t, SkipFirst(), s, cfg(per_blog_limit=10), NOW)
+    assert [r[0].post_id for r in t.reblogs] == ["702", "703"]
+
+
+def test_conversation_first_run_sets_cursor_and_errors_counted():
+    from charbot.handlers import handle_conversations
+
+    s = State(secret="s")
+    t = FakeTumblr(notifications=[reb(1)])
+    handle_conversations(t, FakeBrain(), s, cfg(), NOW)
+    assert s.conversations_since == NOW and t.reblogs == []
+    stats = handle_conversations(FakeTumblr(list_exc=TumblrError(500)), FakeBrain(), cstate(), cfg(), NOW)
+    assert stats.errors == 1
+
+
+def tr_time(hour, minute=0):
+    from datetime import datetime, timedelta, timezone
+
+    return int(datetime(2026, 12, 3, hour, minute, tzinfo=timezone(timedelta(hours=3))).timestamp())
+
+
+class OrigTumblr(FakeTumblr):
+    def __init__(self, exc=None):
+        super().__init__()
+        self.created = []
+        self.exc = exc
+
+    def create_post(self, text, tags=()):
+        if self.exc:
+            raise self.exc
+        self.created.append((text, tags))
+        return "5"
+
+
+class OrigBrain:
+    def __init__(self, decision=None, exc=None):
+        self.decision = decision or Decision("reply", "pencereden bakıyorum", "ok", ("sokak",))
+        self.exc = exc
+        self.calls = 0
+
+    def write_original(self):
+        self.calls += 1
+        if self.exc:
+            raise self.exc
+        return self.decision
+
+
+def ocfg(per_day=2, **kw):
+    from dataclasses import replace
+
+    return replace(cfg(**kw), original_posts_per_day=per_day, reblog_tags=("sig",))
+
+
+def test_original_posts_spread_over_the_day():
+    from charbot.handlers import handle_original
+
+    s = State(secret="s")
+    t, b = OrigTumblr(), OrigBrain()
+    assert handle_original(t, b, s, ocfg(), tr_time(9, 55)).seen == 0  # before the window
+    stats = handle_original(t, b, s, ocfg(), tr_time(10, 5))
+    assert stats.published == 1 and t.created == [("pencereden bakıyorum", ("sig", "sokak"))]
+    assert s.originals_today == 1 and s.published_today == 1 and s.claude_calls_today == 1
+    assert handle_original(t, b, s, ocfg(), tr_time(14)).seen == 0  # gap is 6.5 h for 2/day
+    assert handle_original(t, b, s, ocfg(), tr_time(16, 40)).published == 1
+    assert handle_original(t, b, s, ocfg(), tr_time(22, 59)).seen == 0  # daily count reached
+    assert b.calls == 2
+
+
+def test_original_off_by_default_and_respects_publish_cap():
+    from charbot.handlers import handle_original
+
+    t, b = OrigTumblr(), OrigBrain()
+    assert handle_original(t, b, State(secret="s"), cfg(), tr_time(12)).seen == 0
+    s = State(secret="s", published_today=30)
+    assert handle_original(t, b, s, ocfg(daily_limit=30), tr_time(12)).seen == 0
+    assert b.calls == 0
+
+
+def test_original_skip_waits_a_gap_and_llm_errors():
+    from charbot.handlers import handle_original
+
+    s = State(secret="s")
+    t = OrigTumblr()
+    stats = handle_original(t, OrigBrain(Decision("skip", "", "r")), s, ocfg(), tr_time(11))
+    assert stats.skipped == 1 and s.last_original_at == tr_time(11) and t.created == []
+    assert handle_original(t, OrigBrain(), s, ocfg(), tr_time(12)).seen == 0
+    s2 = State(secret="s")
+    stats = handle_original(t, OrigBrain(exc=LLMRateLimited("q")), s2, ocfg(), tr_time(12))
+    assert stats.stopped and s2.claude_calls_today == 0 and s2.last_original_at is None
+    stats = handle_original(t, OrigBrain(exc=LLMError("x")), s2, ocfg(), tr_time(12))
+    assert stats.errors == 1 and not stats.stopped
+
+
+def test_original_tumblr_rejection_refunds_publish():
+    from charbot.handlers import handle_original
+
+    s = State(secret="s")
+    stats = handle_original(OrigTumblr(exc=TumblrError(400)), OrigBrain(), s, ocfg(), tr_time(12))
+    assert stats.errors == 1 and s.published_today == 0 and s.originals_today == 0
+    s2 = State(secret="s")
+    stats = handle_original(OrigTumblr(exc=TumblrError(403, 8023)), OrigBrain(), s2, ocfg(), tr_time(12))
+    assert stats.stopped

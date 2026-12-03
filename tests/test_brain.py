@@ -372,3 +372,29 @@ def test_missing_or_bad_tags_never_invalidate_and_skip_has_none():
     assert d == Decision("reply", "c", "r", ())
     d = _decide(FakeClient(_resp('{"action":"skip","comment":"","reason":"r","tags":["x"]}')))
     assert d.tags == ()
+
+
+def test_write_original_prompt_and_result():
+    c = FakeClient(_resp('{"action":"reply","comment":"bugün pazar","reason":"r","tags":["pazar"]}'))
+    brain = Brain(_make_cfg(), client=c)
+    brain.set_originals_source(lambda: ["DÜNKÜ-POST"])
+    d = brain.write_original()
+    assert d == Decision("reply", "bugün pazar", "r", ("pazar",))
+    user = c.calls[0]["messages"][0]["content"]
+    assert user.startswith("Trigger: original_post") and "Local time in Turkey" in user
+    assert "<recent_comments>" in user and "DÜNKÜ-POST" in user
+    assert "<post_text>" not in user
+
+
+def test_write_original_sensitive_or_refused_becomes_skip():
+    c = FakeClient(_resp('{"action":"sensitive","comment":"x","reason":"heavy","tags":[]}'))
+    assert Brain(_make_cfg(), client=c).write_original() == Decision("skip", "", "heavy")
+    c = FakeClient(_resp(None, stop_reason="refusal"))
+    assert Brain(_make_cfg(), client=c).write_original().action == "skip"
+
+
+def test_rules_explain_conversation_and_original_posts():
+    c = FakeClient(_skip_resp())
+    _decide(c)
+    system = c.calls[0]["system"]
+    assert "trigger is `conversation`" in system and "trigger is `original_post`" in system

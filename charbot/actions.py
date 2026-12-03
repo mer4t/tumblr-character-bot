@@ -10,7 +10,8 @@ from .posts import PostContext
 from .state import State
 from .tumblr_client import TumblrError
 
-_MENTION_TRIGGERS = ("mention_post", "mention_reply")
+# Triggers started by another blog: they count against that blog's daily limits.
+_MENTION_TRIGGERS = ("mention_post", "mention_reply", "conversation")
 DAILY_LIMIT_SUBCODE = 8023
 
 

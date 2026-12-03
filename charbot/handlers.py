@@ -2,18 +2,21 @@
 from __future__ import annotations
 
 import re
-
 from dataclasses import dataclass
+from datetime import datetime
 
 from .actions import (
+    CLAUDE_BUDGET_FACTOR,
     DAILY_LIMIT_SUBCODE,
     TAGGER_BUDGET_FACTOR,
     OwnDailyLimit,
     RunStats,
     StopRun,
+    _reblog_tags,
     act,
     is_own_blog,
 )
+from .brain import TR_TZ, LLMError, LLMUnavailable
 from .config import Config
 from .npf import Mention
 from .posts import PostRef, parse_post_url, post_context_from_api
@@ -23,6 +26,13 @@ from .tumblr_client import TumblrError
 # "note_mention" is what Tumblr actually sends (seen live, 2026-12); the older names are
 # kept in case the API still uses them for some mentions.
 MENTION_TYPES = ["note_mention", "mention_in_post", "mention_in_reply"]
+# Someone reblogging a bot post with added text is a reply to the bot.
+CONVERSATION_TYPES = ["reblog"]
+# Bot answers per person per thread; the exchange then ends.
+MAX_THREAD_REPLIES = 2
+# Own posts go out between these local (Turkey) hours.
+ORIGINAL_START_HOUR = 10
+ORIGINAL_END_HOUR = 23
 # Failed attempts on one notification or like before it is given up (marked handled).
 MAX_ATTEMPTS = 3
 # Must match State.prune's default max_age_days: handled keys older than this are
@@ -227,7 +237,115 @@ def _process_mention(tumblr, brain, state, cfg, now, notification, stats) -> boo
     return _process_target(tumblr, brain, state, cfg, now, mention_target(notification), stats)
 
 
-def _process_target(tumblr, brain, state, cfg, now, target, stats) -> bool:
+def _conversation(notification, cfg: Config) -> tuple[MentionTarget, str] | None:
+    """A reblog of one of our posts with text added: someone answering the bot.
+    Returns the target (their reblog) and the thread root id."""
+    if notification.get("type") != "reblog":
+        return None
+    blog, post_id = notification.get("from_tumblelog_name"), notification.get("post_id")
+    added = notification.get("added_text")
+    if not isinstance(blog, str) or not blog or not post_id or is_own_blog(blog, cfg):
+        return None
+    if not is_own_blog(notification.get("target_tumblelog_name"), cfg):
+        return None
+    if not isinstance(added, str) or not added.strip():
+        return None  # a plain reblog says nothing to answer
+    root = notification.get("target_root_post_id") or notification.get("target_post_id")
+    return MentionTarget(PostRef(blog, str(post_id)), blog, None, False), str(root or post_id)
+
+
+def handle_conversations(tumblr, brain, state: State, cfg: Config, now: int) -> RunStats:
+    """Answer people who reblogged one of the bot's posts with a reply, at most
+    MAX_THREAD_REPLIES times per person per thread so no exchange runs forever."""
+    stats = RunStats()
+    if state.conversations_since is None:
+        state.conversations_since = now
+        return stats
+    try:
+        notifications = tumblr.notifications(CONVERSATION_TYPES)
+    except TumblrError:
+        stats.errors += 1
+        return stats
+    cutoff = max(state.conversations_since, now - HANDLED_WINDOW_DAYS * 86400)
+    items = []
+    for n in notifications:
+        if not isinstance(n, dict) or n.get("id") is None or not isinstance(n.get("timestamp"), int):
+            continue
+        if n["timestamp"] < cutoff:
+            continue
+        found = _conversation(n, cfg)
+        if found is not None:
+            items.append((n["timestamp"], state.key("conv", str(n["id"])), found))
+    items.sort(key=lambda i: i[0])
+
+    def process(found):
+        target, root = found
+        slots = [state.key("thread", root, target.tagger.lower(), str(i))
+                 for i in range(MAX_THREAD_REPLIES)]
+        free = [k for k in slots if not state.is_handled(k)]
+        if not free:
+            stats.skipped += 1
+            return True
+        before = stats.published + stats.drafted
+        handled = _process_target(tumblr, brain, state, cfg, now, target, stats,
+                                  trigger="conversation")
+        if stats.published + stats.drafted > before:
+            state.mark_handled(free[0], now)
+        return handled
+
+    _drain([(key, found) for _, key, found in items], process, state, now, stats)
+    return stats
+
+
+def handle_original(tumblr, brain, state: State, cfg: Config, now: int) -> RunStats:
+    """Publish a post of the bot's own, ORIGINAL_POSTS_PER_DAY times a day, spread
+    evenly over the local daytime window."""
+    stats = RunStats()
+    per_day = cfg.original_posts_per_day
+    if per_day <= 0 or state.originals_today >= per_day:
+        return stats
+    hour = datetime.fromtimestamp(now, TR_TZ).hour
+    if not ORIGINAL_START_HOUR <= hour < ORIGINAL_END_HOUR:
+        return stats
+    gap = (ORIGINAL_END_HOUR - ORIGINAL_START_HOUR) * 3600 // per_day
+    if state.last_original_at is not None and now - state.last_original_at < gap:
+        return stats
+    if not (state.can_publish(cfg.daily_limit)
+            and state.claude_budget_left(CLAUDE_BUDGET_FACTOR * cfg.daily_limit)):
+        return stats
+    stats.seen += 1
+    state.record_claude_call(None)
+    try:
+        decision = brain.write_original()
+    except LLMUnavailable:
+        state.refund_claude_call(None)
+        stats.errors += 1
+        stats.stopped = True
+        return stats
+    except LLMError:
+        stats.errors += 1
+        return stats
+    # Even a skip waits a full gap, so a reluctant model is not asked every run.
+    state.last_original_at = now
+    if decision.action != "reply":
+        stats.skipped += 1
+        return stats
+    tags = _reblog_tags(cfg.reblog_tags, decision.tags)
+    state.record_publish(None)
+    try:
+        tumblr.create_post(decision.comment, tags)
+    except TumblrError as e:
+        if 400 <= e.status < 500:
+            state.refund_publish(None)
+        stats.errors += 1
+        stats.stopped = e.status == 403 and e.subcode == DAILY_LIMIT_SUBCODE
+        return stats
+    state.originals_today += 1
+    stats.published += 1
+    return stats
+
+
+def _process_target(tumblr, brain, state, cfg, now, target, stats, trigger=None) -> bool:
     """Returns True if the item should be marked handled."""
     if target is None or is_own_blog(target.tagger, cfg):
         stats.skipped += 1
@@ -241,7 +359,7 @@ def _process_target(tumblr, brain, state, cfg, now, target, stats) -> bool:
     try:
         ctx = _context(tumblr, target.post)
         mention = None
-        trigger = "mention_post"
+        trigger = trigger or "mention_post"
         if target.is_reply:
             trigger = "mention_reply"
             info = _guard(tumblr.blog_info, target.tagger)

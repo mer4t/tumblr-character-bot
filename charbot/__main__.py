@@ -13,9 +13,11 @@ from .brain import Brain
 from .config import ConfigError, load_config
 from .handlers import (
     HANDLED_WINDOW_DAYS,
+    handle_conversations,
     handle_likes,
     handle_link,
     handle_mentions,
+    handle_original,
     handle_tagged,
 )
 from .state import load_state, save_state
@@ -42,6 +44,7 @@ def _run(args) -> int:
     brain = Brain(cfg)
     # Fetched only if a post actually reaches the LLM, so idle runs make no extra call.
     brain.set_recent_source(tumblr.recent_comments)
+    brain.set_originals_source(tumblr.recent_originals)
     try:
         if args.command == "link":
             print(handle_link(args.url, tumblr, brain, state, cfg, now).summary("link"))
@@ -52,7 +55,9 @@ def _run(args) -> int:
             for label, handler in (
                 ("mentions", handle_mentions),
                 ("tagged", handle_tagged),
+                ("conversations", handle_conversations),
                 ("likes", handle_likes),
+                ("original", handle_original),
             ):
                 stats = RunStats() if stopped else handler(tumblr, brain, state, cfg, now)
                 stopped = stopped or stats.stopped

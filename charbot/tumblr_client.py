@@ -82,23 +82,36 @@ class TumblrClient:
             return resp["post"]
         return resp
 
-    def recent_comments(self, limit: int = 10) -> list[str]:
-        """Text the bot itself added to its latest reblogs, newest first."""
+    def _own_texts(self, limit: int, reblogs: bool) -> list[str]:
         resp = self._request(
             "GET", f"/blog/{self._blog}/posts", params={"npf": "true", "limit": limit}
         )
-        comments = []
+        texts = []
         for post in _list(resp, "posts"):
-            if not isinstance(post, dict) or not post.get("trail"):
-                continue  # only reblogs carry a comment on someone else's post
+            if not isinstance(post, dict) or bool(post.get("trail")) != reblogs:
+                continue
             blocks = post.get("content") if isinstance(post.get("content"), list) else []
             text = " ".join(
                 b["text"].strip() for b in blocks
                 if isinstance(b, dict) and b.get("type") == "text" and isinstance(b.get("text"), str)
             ).strip()
             if text:
-                comments.append(text)
-        return comments
+                texts.append(text)
+        return texts
+
+    def recent_comments(self, limit: int = 10) -> list[str]:
+        """Text the bot itself added to its latest reblogs, newest first."""
+        return self._own_texts(limit, reblogs=True)
+
+    def recent_originals(self, limit: int = 50) -> list[str]:
+        """The bot's latest own (non-reblog) posts, newest first."""
+        return self._own_texts(limit, reblogs=False)
+
+    def create_post(self, text: str, tags: tuple[str, ...] = ()) -> str:
+        body = {"content": [{"type": "text", "text": text}], "state": "published"}
+        if tags:
+            body["tags"] = ",".join(tags)
+        return self._create(body)
 
     def blog_info(self, blog: str) -> dict:
         resp = self._request("GET", f"/blog/{blog}/info")

@@ -195,3 +195,20 @@ def test_reblog_sends_tags_and_tagged_lists_posts(client):
         second = json.loads(rsps.calls[1].request.body)
         assert first["tags"] == "sig tag,okey" and "tags" not in second
         assert "tag=calltag" in rsps.calls[2].request.url
+
+
+def test_create_post_and_recent_originals(client):
+    import responses as r
+
+    with r.RequestsMock() as rsps:
+        rsps.add(r.POST, f"{BASE}/blog/ownblog/posts", json=ok({"id": "7"}))
+        rsps.add(r.GET, f"{BASE}/blog/ownblog/posts", json=ok({"posts": [
+            {"trail": [{"x": 1}], "content": [{"type": "text", "text": "a reblog"}]},
+            {"trail": [], "content": [{"type": "text", "text": "own post"}]},
+            {"content": [{"type": "text", "text": "own two"}]},
+        ]}))
+        assert client.create_post("merhaba", ("sig", "sokak")) == "7"
+        body = json.loads(rsps.calls[0].request.body)
+        assert body == {"content": [{"type": "text", "text": "merhaba"}], "state": "published",
+                        "tags": "sig,sokak"}
+        assert client.recent_originals() == ["own post", "own two"]

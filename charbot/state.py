@@ -21,6 +21,9 @@ class State:
     notifications_since: int | None = None
     likes_since: int | None = None
     tagged_since: int | None = None
+    conversations_since: int | None = None
+    last_original_at: int | None = None
+    originals_today: int = 0
     day: str = ""
     published_today: int = 0
     per_blog_today: dict[str, int] = field(default_factory=dict)
@@ -53,6 +56,7 @@ class State:
             self.per_blog_today = {}
             self.claude_calls_today = 0
             self.attempts_per_blog_today = {}
+            self.originals_today = 0
 
     def can_publish(self, daily_limit: int) -> bool:
         return self.published_today < daily_limit
@@ -116,6 +120,9 @@ def load_state(path: Path, secret: str) -> State:
         notifications_since=data.get("notifications_since"),
         likes_since=data.get("likes_since"),
         tagged_since=data.get("tagged_since"),
+        conversations_since=data.get("conversations_since"),
+        last_original_at=data.get("last_original_at"),
+        originals_today=int(data.get("originals_today", 0)),
         day=data.get("day", ""),
         published_today=int(data.get("published_today", 0)),
         per_blog_today=dict(data.get("per_blog_today", {})),
