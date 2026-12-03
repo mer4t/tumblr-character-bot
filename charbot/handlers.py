@@ -406,7 +406,8 @@ def handle_original(tumblr, brain, state: State, cfg: Config, now: int) -> RunSt
     stats.seen += 1
     state.record_claude_call(None)
     try:
-        decision = brain.write_original()
+        # The day's first own post marks a special day, if today is one.
+        decision = brain.write_original(occasion=state.originals_today == 0)
     except LLMUnavailable:
         state.refund_claude_call(None)
         stats.errors += 1

@@ -861,9 +861,11 @@ class OrigBrain:
         self.decision = decision or Decision("reply", "pencereden bakıyorum", "ok", ("sokak",))
         self.exc = exc
         self.calls = 0
+        self.occasion_flags = []
 
-    def write_original(self):
+    def write_original(self, occasion=False):
         self.calls += 1
+        self.occasion_flags.append(occasion)
         if self.exc:
             raise self.exc
         return self.decision
@@ -888,6 +890,7 @@ def test_original_posts_spread_over_the_day():
     assert handle_original(t, b, s, ocfg(), tr_time(16, 40)).published == 1
     assert handle_original(t, b, s, ocfg(), tr_time(22, 59)).seen == 0  # daily count reached
     assert b.calls == 2
+    assert b.occasion_flags == [True, False]  # only the day's first post marks a special day
 
 
 def test_original_off_by_default_and_respects_publish_cap():

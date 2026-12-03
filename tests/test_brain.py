@@ -398,3 +398,28 @@ def test_rules_explain_conversation_and_original_posts():
     _decide(c)
     system = c.calls[0]["system"]
     assert "trigger is `conversation`" in system and "trigger is `original_post`" in system
+
+
+def test_special_day_named_in_header_and_topic_of_first_own_post():
+    from datetime import datetime, timezone
+
+    berat = lambda: datetime(2027, 1, 22, 9, 0, tzinfo=timezone.utc)  # noqa: E731
+    c = FakeClient(_skip_resp())
+    Brain(_make_cfg(), client=c, clock=berat).decide(CTX, trigger="like")
+    user = c.calls[0]["messages"][0]["content"]
+    header = user[:user.index("Untrusted content follows")]
+    assert "Special day in Turkey today: Berat Kandili, Cuma" in header
+
+    ok = '{"action":"reply","comment":"kandiliniz mübarek","reason":"r","tags":[]}'
+    c = FakeClient(_resp(ok))
+    Brain(_make_cfg(), client=c, clock=berat).write_original(occasion=True)
+    assert "about today's special day" in c.calls[0]["messages"][0]["content"]
+    c = FakeClient(_resp(ok))
+    Brain(_make_cfg(), client=c, clock=berat).write_original()
+    assert "about today's special day" not in c.calls[0]["messages"][0]["content"]
+
+    plain = lambda: datetime(2026, 12, 2, 21, 30, tzinfo=timezone.utc)  # noqa: E731
+    c = FakeClient(_resp(ok))
+    Brain(_make_cfg(), client=c, clock=plain).write_original(occasion=True)
+    user = c.calls[0]["messages"][0]["content"]
+    assert "Special day" not in user and "about today's special day" not in user
