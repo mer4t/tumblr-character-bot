@@ -96,9 +96,19 @@ def test_notifications_passes_types(client):
     out = client.notifications(["mention_in_post", "mention_in_reply"])
     assert out == [{"id": 1}]
     url = responses.calls[0].request.url
-    assert "types%5B%5D=mention_in_post" in url or "types[]=mention_in_post" in url
-    assert "types%5B%5D=mention_in_reply" in url or "types[]=mention_in_reply" in url
+    # Live check: Tumblr rejects OAuth1-signed "types[]" params with 401 (code 1016);
+    # indexed keys types[0], types[1] are accepted and filter correctly.
+    assert "types%5B0%5D=mention_in_post" in url or "types[0]=mention_in_post" in url
+    assert "types%5B1%5D=mention_in_reply" in url or "types[1]=mention_in_reply" in url
+    assert "types%5B%5D" not in url and "types[]" not in url
     assert "rollups=false" in url
+
+
+@responses.activate
+def test_notifications_without_types_sends_no_filter(client):
+    responses.add(responses.GET, f"{BASE}/blog/ownblog/notifications", json=ok({"notifications": []}))
+    client.notifications([])
+    assert "types" not in responses.calls[0].request.url
 
 
 @responses.activate

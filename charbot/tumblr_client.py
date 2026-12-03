@@ -65,11 +65,10 @@ class TumblrClient:
         return data.get("response")
 
     def notifications(self, types: list[str]) -> list[dict]:
-        resp = self._request(
-            "GET",
-            f"/blog/{self._blog}/notifications",
-            params={"types[]": types, "rollups": "false"},
-        )
+        # Tumblr rejects OAuth1-signed "types[]" with 401; indexed keys work.
+        params = {f"types[{i}]": t for i, t in enumerate(types)}
+        params["rollups"] = "false"
+        resp = self._request("GET", f"/blog/{self._blog}/notifications", params=params)
         return _list(resp, "notifications")
 
     def likes(self, after: int | None) -> list[dict]:
