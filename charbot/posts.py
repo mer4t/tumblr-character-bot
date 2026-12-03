@@ -31,6 +31,8 @@ def parse_post_url(url: str) -> PostRef:
     host = (parsed.hostname or "").lower()
     parts = [p for p in parsed.path.split("/") if p]
     if host in ("tumblr.com", "www.tumblr.com"):
+        if len(parts) >= 4 and parts[:2] == ["blog", "view"] and _ID.match(parts[3]):
+            return PostRef(parts[2], parts[3])
         if len(parts) >= 2 and _ID.match(parts[1]):
             return PostRef(parts[0], parts[1])
     elif host.endswith(".tumblr.com") and host != "api.tumblr.com":

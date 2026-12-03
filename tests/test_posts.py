@@ -17,6 +17,10 @@ def test_parse_post_url():
     assert parse_post_url("https://www.tumblr.com/someblog/123456789/slug") == ref
     assert parse_post_url("https://someblog.tumblr.com/post/123456789/slug") == ref
     assert parse_post_url("https://tumblr.com/someblog/123456789") == ref
+    # Seen live in /user/likes post_url for some blogs.
+    assert parse_post_url("https://www.tumblr.com/blog/view/someblog/123456789") == ref
+    with pytest.raises(ValueError):
+        parse_post_url("https://www.tumblr.com/blog/view/someblog")
     with pytest.raises(ValueError):
         parse_post_url("https://example.com/x")
 
