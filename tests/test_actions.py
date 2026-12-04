@@ -363,3 +363,11 @@ def test_adult_reply_text_is_skipped_before_the_model():
     assert act(tumblr=t, brain=b, state=s, cfg=make_cfg(), ctx=ctx, trigger="conversation",
                stats=RunStats(), now=NOW, tagger="ant", reply_text="18+ link biyoda")
     assert b.calls == 0 and t.reblogs == [] and s.claude_calls_today == 0
+
+
+def test_sad_posts_get_no_topic_tags():
+    from charbot.actions import _reblog_tags
+
+    assert _reblog_tags(("sig",), ("Ayrılık", "gece")) == ("sig",)
+    assert _reblog_tags((), ("sevgi",)) == ()
+    assert _reblog_tags((), ("okey", "çay")) == ("okey", "çay")

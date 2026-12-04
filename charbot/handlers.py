@@ -384,6 +384,17 @@ def handle_comments(tumblr, brain, state: State, cfg: Config, now: int) -> RunSt
     return stats
 
 
+# A laugh in any common spelling ("haha", "ahahah", "sjsjsj", "lol", "jdjdj"...).
+_LAUGH = re.compile(r"(?:a?h+a+h*)+|(?:h+e+)+h*|(?:h+i+)+h*|[sşjkdfgh]{3,}|l+o+l+|"
+                    r"x+d+|a+s+d+[fg]*|lm+a+o+|ah+a+|ay+")
+
+
+def is_bare_reaction(text: str) -> bool:
+    """Only laughter, emoji and punctuation: a comment that needs no answer."""
+    words = re.findall(r"[^\W\d_]+", text)
+    return all(_LAUGH.fullmatch(w.lower()) for w in words)
+
+
 def _process_comment(tumblr, brain, state, cfg, now, c: Comment, stats) -> bool:
     who = c.author
     if not state.blog_allowed(who, cfg.per_blog_limit) or not state.tagger_budget_left(
@@ -396,6 +407,9 @@ def _process_comment(tumblr, brain, state, cfg, now, c: Comment, stats) -> bool:
     free = [k for k in slots if not state.is_handled(k)]
     if not free:
         stats.skipped += 1
+        return True
+    if is_bare_reaction(c.text):
+        stats.skipped += 1  # only a laugh or emoji: nothing to answer, no model call
         return True
     if not (state.can_publish(cfg.daily_limit)
             and state.claude_budget_left(CLAUDE_BUDGET_FACTOR * cfg.daily_limit)):
@@ -669,6 +683,18 @@ def _like_ref(like: dict) -> PostRef | None:
     return PostRef(blog, str(post_id))
 
 
+# Minimum time between two answers to liked posts of the same blog: liking several
+# of one blog's posts does not fill the bot's blog with that blog in a few minutes.
+LIKE_BLOG_GAP = 30 * 60
+
+
+def _like_too_soon(state: State, ref: PostRef | None, now: int) -> bool:
+    if ref is None:
+        return False
+    last = state.like_blog_at.get(state.key("likeblog", ref.blog.lower()))
+    return isinstance(last, int) and now - last < LIKE_BLOG_GAP
+
+
 def handle_likes(tumblr, brain, state: State, cfg: Config, now: int) -> RunStats:
     stats = RunStats()
     if state.likes_since is None:
@@ -697,13 +723,19 @@ def handle_likes(tumblr, brain, state: State, cfg: Config, now: int) -> RunStats
         like_key = state.key("like", ref.blog, ref.post_id) if ref else None
         if like_key is not None and state.is_handled(like_key):
             handled = True
+        elif _like_too_soon(state, ref, now):
+            blocked = True  # this blog was answered recently: try again in a later run
+            continue
         else:
             if 0 < cfg.likes_per_run <= stats.published + stats.drafted:
                 break  # enough answered this run; the cursor keeps the rest for later
             stats.seen += 1
+            answered = stats.published + stats.drafted
             handled = _process_like(tumblr, brain, state, cfg, now, ref, like_key, stats)
             if handled is None:
                 return stats
+            if ref is not None and stats.published + stats.drafted > answered:
+                state.like_blog_at[state.key("likeblog", ref.blog.lower())] = now
         if not handled:
             blocked = True
         elif not blocked:

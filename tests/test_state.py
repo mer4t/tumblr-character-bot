@@ -174,3 +174,13 @@ def test_comment_cursor_and_thread_roots_roundtrip_and_prune(tmp_path):
     loaded.thread_roots["new"] = ["9", 1_000_000 + 40 * 86400]
     loaded.prune(1_000_000 + 40 * 86400)
     assert loaded.thread_roots == {"new": ["9", 1_000_000 + 40 * 86400]}
+
+
+def test_like_blog_times_roundtrip_and_prune(tmp_path):
+    s = State(secret=SECRET, like_blog_at={"old": 1_000_000, "new": 1_080_000})
+    path = tmp_path / "state.json"
+    save_state(s, path)
+    loaded = load_state(path, SECRET)
+    assert loaded.like_blog_at == {"old": 1_000_000, "new": 1_080_000}
+    loaded.prune(1_000_000 + 86400 + 1)
+    assert loaded.like_blog_at == {"new": 1_080_000}

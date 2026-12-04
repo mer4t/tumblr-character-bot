@@ -1235,3 +1235,47 @@ def test_comment_skip_sensitive_and_errors():
     t = CommentTumblr([comment_notif()])
     stats = handle_comments(t, FakeBrain(exc=LLMRateLimited("q")), s, cfg(), NOW)
     assert stats.stopped and s.claude_calls_today == 0 and t.tries == 0
+
+
+def test_likes_of_one_blog_are_spaced_out():
+    from charbot.handlers import LIKE_BLOG_GAP
+
+    likes = [{"blog_name": b, "id_string": str(600 + i), "liked_timestamp": SINCE + 10 + i}
+             for i, b in enumerate(["bee", "bee", "ant", "Bee"])]
+    s, t = mstate(), FakeTumblr(likes=likes)
+    handle_likes(t, FakeBrain(), s, cfg(), NOW)
+    assert [r[0].post_id for r in t.reblogs] == ["600", "602"]  # one per blog, others wait
+    assert s.likes_since == SINCE + 10  # the cursor stays before the first waiting like
+    handle_likes(t, FakeBrain(), s, cfg(), NOW + 60)
+    assert len(t.reblogs) == 2  # still too soon
+    handle_likes(t, FakeBrain(), s, cfg(), NOW + LIKE_BLOG_GAP)
+    assert [r[0].post_id for r in t.reblogs] == ["600", "602", "601"]
+    handle_likes(t, FakeBrain(), s, cfg(), NOW + 2 * LIKE_BLOG_GAP)
+    assert [r[0].post_id for r in t.reblogs] == ["600", "602", "601", "603"]
+    assert s.likes_since == SINCE + 13
+
+
+def test_a_skipped_like_does_not_make_the_blog_wait():
+    class SkipFirst(FakeBrain):
+        def decide(self, ctx, **kwargs):
+            self.calls.append(ctx)
+            return Decision("skip", "", "r") if len(self.calls) == 1 else REPLY
+
+    likes = [{"blog_name": "bee", "id_string": str(600 + i), "liked_timestamp": SINCE + 10 + i}
+             for i in range(2)]
+    t = FakeTumblr(likes=likes)
+    handle_likes(t, SkipFirst(), mstate(), cfg(), NOW)
+    assert [r[0].post_id for r in t.reblogs] == ["601"]
+
+
+def test_bare_laughs_and_emoji_are_not_answered():
+    from charbot.handlers import handle_comments, is_bare_reaction
+
+    for text in ("Hahahaha", "ahahah 😂😂", "HAHAHA KDJSKS", "sjsjsj", "😭", "xd", "lol"):
+        assert is_bare_reaction(text), text
+    for text in ("Valla haklısın", "haha tamam da", "kek", "sus", "ay çok iyi"):
+        assert not is_bare_reaction(text), text
+    s, b = comstate(), FakeBrain()
+    t = CommentTumblr([comment_notif(text="hahahah 😂")])
+    stats = handle_comments(t, b, s, cfg(), NOW)
+    assert stats.skipped == 1 and not b.calls and t.tries == 0 and s.claude_calls_today == 0

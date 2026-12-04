@@ -36,6 +36,9 @@ class State:
     # Comment threads the bot already answered in: hashed (post, person) -> [first
     # comment's reply id, when last used]. Reply ids are public; names are hashed.
     thread_roots: dict[str, list] = field(default_factory=dict)
+    # When the bot last answered a liked post of each blog (hashed blog -> Unix time),
+    # so several likes of one blog's posts are answered spaced out.
+    like_blog_at: dict[str, int] = field(default_factory=dict)
     secret: str = field(default="", repr=False, compare=False)
 
     def key(self, *parts: str) -> str:
@@ -114,6 +117,8 @@ class State:
         self.attempts = {k: n for k, n in self.attempts.items() if k not in self.handled}
         self.thread_roots = {k: v for k, v in self.thread_roots.items()
                              if isinstance(v, list) and len(v) == 2 and v[1] >= cutoff}
+        self.like_blog_at = {k: t for k, t in self.like_blog_at.items()
+                             if isinstance(t, int) and t >= now - 86400}
 
 
 def load_state(path: Path, secret: str) -> State:
@@ -137,6 +142,7 @@ def load_state(path: Path, secret: str) -> State:
         attempts_per_blog_today=dict(data.get("attempts_per_blog_today", {})),
         attempts=dict(data.get("attempts", {})),
         thread_roots=dict(data.get("thread_roots", {})),
+        like_blog_at=dict(data.get("like_blog_at", {})),
         secret=secret,
     )
 

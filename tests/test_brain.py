@@ -617,3 +617,12 @@ def test_rules_say_old_posts_are_not_new():
         encoding="utf-8")
     assert "Answer it as someone reading it now" in rules
     assert '"dün"' in rules
+
+
+def test_rules_cover_shared_jokes_decisions_and_acknowledgments():
+    rules = (__import__("pathlib").Path(__file__).parent.parent / "charbot" / "rules.md").read_text(
+        encoding="utf-8")
+    assert "A joke or bit is made for one person" in rules
+    assert "tıpış tıpış dönersin" in rules
+    assert '"valla haklısın"' in rules and "usually `skip`" in rules
+    assert "spelled correctly" in rules

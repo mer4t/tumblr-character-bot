@@ -56,10 +56,29 @@ TAGGER_BUDGET_FACTOR = 2
 MAX_REBLOG_TAGS = 6
 
 
+# Topic tags that mark a sad or heavy post: when the model suggests one, none of its
+# topic tags are used, so people browsing those topics do not find the bot's jokes.
+SAD_TAGS = frozenset({
+    "ayrılık", "ayrilik", "hüzün", "huzun", "özlem", "ozlem", "yalnızlık", "yalnizlik",
+    "ölüm", "olum", "kayıp", "kayip", "yas", "acı", "aci", "keder", "veda", "kırgınlık",
+    "kirginlik", "depresyon", "mutsuzluk", "gözyaşı", "gozyasi", "aşk acısı", "ask acisi",
+    "sevgi", "aşk", "ask", "kalp kırıklığı", "pişmanlık", "pismanlik", "hasret", "anksiyete",
+    "tükenmişlik", "tukenmislik", "sadness", "grief", "loneliness", "heartbreak", "breakup",
+    "depression", "loss", "sad",
+})
+
+
+def _topic_tags(suggested: tuple[str, ...]) -> tuple[str, ...]:
+    if any(t.strip().lower() in SAD_TAGS for t in suggested):
+        return ()
+    return suggested
+
+
 def _reblog_tags(fixed: tuple[str, ...], suggested: tuple[str, ...]) -> tuple[str, ...]:
-    """Configured tags first, then the model's topic tags, without duplicates."""
+    """Configured tags first, then the model's topic tags, without duplicates; no
+    topic tags at all on a sad post (see SAD_TAGS)."""
     tags: list[str] = []
-    for tag in (*fixed, *suggested):
+    for tag in (*fixed, *_topic_tags(suggested)):
         if tag.lower() not in (t.lower() for t in tags):
             tags.append(tag)
     return tuple(tags[:MAX_REBLOG_TAGS])
