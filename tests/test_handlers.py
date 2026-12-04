@@ -1226,11 +1226,21 @@ def test_comment_skip_sensitive_and_errors():
     t = CommentTumblr([comment_notif()])
     stats = handle_comments(t, AskBrain(Decision("sensitive", "ay kuzum", "heavy")), comstate(), cfg(), NOW)
     assert stats.drafted == 1 and t.tries == 0 and "ay kuzum" in t.notes[0]
+    # refused (4xx): nothing was posted, so it is tried again in later runs, then given up
     s = comstate()
     t = CommentTumblr([comment_notif()], reply_exc=TumblrError(400))
     stats = handle_comments(t, FakeBrain(), s, cfg(), NOW)
-    assert stats.errors == 1 and s.published_today == 0
-    assert handle_comments(t, FakeBrain(), s, cfg(), NOW).seen == 0  # never retried
+    assert stats.errors == 1 and s.published_today == 0 and stats.refused == [400]
+    assert "refused=400" in stats.summary("comments")
+    assert t.tries == 2  # no id found: the plain comment, then once more without the link
+    assert handle_comments(t, FakeBrain(), s, cfg(), NOW).seen == 1
+    assert handle_comments(t, FakeBrain(), s, cfg(), NOW).seen == 1
+    assert handle_comments(t, FakeBrain(), s, cfg(), NOW).seen == 0  # given up after 3
+    # a server error might have posted it: never repeated
+    s = comstate()
+    t = CommentTumblr([comment_notif()], reply_exc=TumblrError(500))
+    handle_comments(t, FakeBrain(), s, cfg(), NOW)
+    assert handle_comments(t, FakeBrain(), s, cfg(), NOW).seen == 0
     s = comstate()
     t = CommentTumblr([comment_notif()])
     stats = handle_comments(t, FakeBrain(exc=LLMRateLimited("q")), s, cfg(), NOW)
@@ -1279,3 +1289,38 @@ def test_bare_laughs_and_emoji_are_not_answered():
     t = CommentTumblr([comment_notif(text="hahahah 😂")])
     stats = handle_comments(t, b, s, cfg(), NOW)
     assert stats.skipped == 1 and not b.calls and t.tries == 0 and s.claude_calls_today == 0
+
+
+
+def test_plain_comment_sent_without_the_mention_link_when_refused_with_it():
+    from charbot.handlers import handle_comments
+
+    class LinkRefused(CommentTumblr):
+        def reply(self, blog, post_id, key, text, parent_reply_id=None, target_reply_id=None,
+                  formatting=None):
+            if formatting:
+                self.tries += 1
+                raise TumblrError(400)
+            return super().reply(blog, post_id, key, text, parent_reply_id, target_reply_id,
+                                 formatting)
+
+    s = comstate()
+    t = LinkRefused([comment_notif(ts=int(LIVE_TS))], real_id="nope")
+    assert handle_comments(t, FakeBrain(), s, cfg(), int(LIVE_TS) + 60).published == 1
+    assert t.replies[0][3] == "@bee nice" and t.replies[0][5] is None
+
+
+def test_mention_in_a_comment_is_answered_once():
+    """Tumblr sends a comment that @mentions the bot twice: as "reply" and "note_mention"."""
+    from charbot.handlers import COMMENT_TYPES, handle_comments, handle_mentions
+
+    reply = comment_notif(text="@ownblog çay var mı")
+    mention = dict(reply, id="900", type="note_mention",
+                   formatting=[{"type": "mention", "start": 0, "end": 8}])
+    s = State(secret="s", comments_since=SINCE, notifications_since=SINCE)
+    t = CommentTumblr([reply, mention])
+    t.notifications = lambda types: [n for n in (reply, mention) if n["type"] in types]
+    assert COMMENT_TYPES == ["reply"]
+    assert handle_comments(t, FakeBrain(), s, cfg(), NOW).published == 1
+    stats = handle_mentions(t, FakeBrain(), s, cfg(), NOW)
+    assert stats.published == 0 and stats.skipped == 1 and len(t.replies) == 1 and not t.reblogs

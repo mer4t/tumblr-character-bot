@@ -326,6 +326,22 @@ def _wrap(tag: str, content: str) -> str:
     return f"<{tag}>\n{safe}\n</{tag}>"
 
 
+# Endings that turn a comment into a question for the person ("kim … anlat bakayım").
+_QUESTION_END = re.compile(r"(\?|\banlat\w*(\s+\w+)?|\bsöyle\s+bakayım)\W*$", re.IGNORECASE)
+QUESTION_HABIT_WINDOW = 6
+QUESTION_HABIT_MIN = 3
+
+
+def ends_with_question(text: str) -> bool:
+    return _QUESTION_END.search(text.strip()) is not None
+
+
+def question_habit(recent: list[str] | None) -> bool:
+    """Whether too many of the latest comments end by asking the person something."""
+    latest = (recent or [])[:QUESTION_HABIT_WINDOW]
+    return sum(ends_with_question(c) for c in latest) >= QUESTION_HABIT_MIN
+
+
 def _user_message(
     ctx: PostContext,
     trigger: Trigger,
@@ -345,6 +361,9 @@ def _user_message(
         lines.append(time_line)
     if now is not None and (timeline := post_timeline_line(ctx, now)):
         lines.append(timeline)
+    if question_habit(recent):
+        lines.append("Many of your latest comments ended by asking the person something "
+                     "(who did it, tell me about it). End this one without a question.")
     if trigger == "ask":
         lines.append(f"Asked by: {tagger or 'anonymous'}")
     elif trigger == "comment":

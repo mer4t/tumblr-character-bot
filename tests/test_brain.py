@@ -626,3 +626,30 @@ def test_rules_cover_shared_jokes_decisions_and_acknowledgments():
     assert "tıpış tıpış dönersin" in rules
     assert '"valla haklısın"' in rules and "usually `skip`" in rules
     assert "spelled correctly" in rules
+
+
+
+def test_question_closing_habit_is_noticed_and_flagged():
+    from charbot.brain import ends_with_question, question_habit
+
+    for c in ("kim kabardı yine sana böyle, anlat bakayım.", "kime laf anlatamadın?",
+              "kim hoplattı yine senin asabını, anlat dinleyeyim.", "söyle bakayım"):
+        assert ends_with_question(c), c
+    for c in ("oh mis valla.", "anlatmak da yoruyor insanı, bilirim ben."):
+        assert not ends_with_question(c), c
+    asking = ["kim tüketti seni?", "anlat bakayım", "x.", "kime kızdın?", "y."]
+    assert question_habit(asking) and not question_habit(asking[2:4] + ["z."] * 4)
+    c = FakeClient(_skip_resp())
+    brain = Brain(_make_cfg(), client=c)
+    brain.set_recent_source(lambda: asking)
+    brain.decide(CTX, trigger="like")
+    header = c.calls[0]["messages"][0]["content"].split("Untrusted content follows")[0]
+    assert "End this one without a question." in header
+    c = FakeClient(_skip_resp())
+    brain = Brain(_make_cfg(), client=c)
+    brain.set_recent_source(lambda: ["a.", "b.", "c?"])
+    brain.decide(CTX, trigger="like")
+    assert "without a question" not in c.calls[0]["messages"][0]["content"]
+    rules = (__import__("pathlib").Path(__file__).parent.parent / "charbot" / "rules.md").read_text(
+        encoding="utf-8")
+    assert "Do not close comments by asking who did it" in rules

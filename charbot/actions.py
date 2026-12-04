@@ -1,7 +1,7 @@
 """Shared action: turn an LLM decision into publish / draft / skip. Prints nothing."""
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from .brain import LLMError, LLMUnavailable, Trigger
 from .config import Config
@@ -23,12 +23,17 @@ class RunStats:
     skipped: int = 0
     errors: int = 0
     stopped: bool = False
+    # HTTP statuses of calls Tumblr refused, for the log (numbers only).
+    refused: list[int] = field(default_factory=list)
 
     def summary(self, label: str) -> str:
-        return (
+        line = (
             f"{label}: seen={self.seen} published={self.published} "
             f"drafted={self.drafted} skipped={self.skipped} errors={self.errors}"
         )
+        if self.refused:
+            line += " refused=" + ",".join(str(s) for s in self.refused)
+        return line
 
 
 def is_own_blog(name: str | None, cfg: Config) -> bool:

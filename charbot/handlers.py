@@ -29,7 +29,9 @@ from .tumblr_client import TumblrError
 MENTION_TYPES = ["note_mention", "mention_in_post", "mention_in_reply"]
 # Someone reblogging a bot post with added text is a reply to the bot.
 CONVERSATION_TYPES = ["reblog"]
-# Someone commenting under one of the bot's posts.
+# Someone commenting under one of the bot's posts. A comment that @mentions the bot
+# also arrives as a "note_mention" (the mention handler skips it: the post is ours);
+# only the "reply" one is answered, so it is never answered twice.
 COMMENT_TYPES = ["reply"]
 # Longest comment Tumblr takes as a reply.
 MAX_REPLY_LEN = 475
@@ -451,12 +453,15 @@ def _process_comment(tumblr, brain, state, cfg, now, c: Comment, stats) -> bool:
     try:
         _post_reply(tumblr, state, c, decision.comment[:MAX_REPLY_LEN], now)
     except TumblrError as e:
+        stats.refused.append(e.status)
         if 400 <= e.status < 500:
             state.refund_publish(who)
         if e.status == 403 and e.subcode == DAILY_LIMIT_SUBCODE:
             raise StopRun from e
         stats.errors += 1
-        return True  # never risk answering twice
+        # Tumblr refused it (4xx): nothing was posted, so try again in a later run, up
+        # to MAX_ATTEMPTS times. Anything else might have been posted: never repeat it.
+        return not (400 <= e.status < 500)
     state.mark_handled(free[0], now)
     stats.published += 1
     return True
@@ -481,15 +486,26 @@ def _post_reply(tumblr, state: State, c: Comment, text: str, now: int) -> None:
         try:
             tumblr.reply(*post, text, parent_reply_id=root)
         except TumblrError as e:
-            if e.status == 404:
-                continue  # not this id; nothing was posted
+            if e.status == 403 and e.subcode == DAILY_LIMIT_SUBCODE or e.status >= 429:
+                raise
+            if 400 <= e.status < 500:
+                continue  # not this id (404) or refused under it; nothing was posted
             raise
         state.thread_roots[root_key] = [root, now]
         return
     mention = f"@{c.author}"
-    formatting = ([{"type": "mention", "start": 0, "end": len(mention),
-                    "blog": {"uuid": c.author_uuid}}] if c.author_uuid else None)
-    tumblr.reply(*post, f"{mention} {text}"[:MAX_REPLY_LEN], formatting=formatting)
+    plain = f"{mention} {text}"[:MAX_REPLY_LEN]
+    if c.author_uuid:
+        formatting = [{"type": "mention", "start": 0, "end": len(mention),
+                       "blog": {"uuid": c.author_uuid}}]
+        try:
+            tumblr.reply(*post, plain, formatting=formatting)
+            return
+        except TumblrError as e:
+            if e.status != 400:
+                raise
+            # refused (nothing posted): send it once more without the mention link
+    tumblr.reply(*post, plain)
 
 
 def _is_ask(post) -> bool:
