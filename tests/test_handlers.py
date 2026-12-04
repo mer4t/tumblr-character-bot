@@ -862,10 +862,12 @@ class OrigBrain:
         self.exc = exc
         self.calls = 0
         self.occasion_flags = []
+        self.flags = []
 
-    def write_original(self, occasion=False):
+    def write_original(self, occasion=False, roundup=False, invite_asks=False):
         self.calls += 1
         self.occasion_flags.append(occasion)
+        self.flags.append((occasion, roundup, invite_asks))
         if self.exc:
             raise self.exc
         return self.decision
@@ -1048,3 +1050,22 @@ def test_original_and_ask_use_their_own_signature_tags():
     handle_asks(at2, AskBrain(Decision("reply", "cevap", "ok", ())), State(secret="s"),
                 replace(cfg(), reblog_tags=("sig",)), NOW)
     assert at2.answers == [("601", "cevap", ("sig",))]  # falls back to the reblog tags
+
+
+def test_original_flags_roundup_on_sundays_and_invitations_on_some_days():
+    from datetime import datetime, timedelta, timezone
+
+    from charbot.handlers import handle_original
+
+    def at(day, hour):
+        return int(datetime(2026, 12, day, hour, tzinfo=timezone(timedelta(hours=3))).timestamp())
+
+    b = OrigBrain()
+    s = State(secret="s")
+    handle_original(OrigTumblr(), b, s, ocfg(), at(6, 10))  # Sunday, first post
+    handle_original(OrigTumblr(), b, s, ocfg(), at(6, 17))  # Sunday, last post
+    s2 = State(secret="s")
+    handle_original(OrigTumblr(), b, s2, ocfg(), at(8, 10))  # Tuesday, first post
+    handle_original(OrigTumblr(), b, s2, ocfg(), at(8, 17))
+    assert b.flags == [(True, False, False), (False, True, False),
+                       (True, False, True), (False, False, False)]

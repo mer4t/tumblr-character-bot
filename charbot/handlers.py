@@ -30,6 +30,10 @@ MENTION_TYPES = ["note_mention", "mention_in_post", "mention_in_reply"]
 CONVERSATION_TYPES = ["reblog"]
 # Bot answers per person per thread; the exchange then ends.
 MAX_THREAD_REPLIES = 3
+# The weekly roundup is the day's last own post on this weekday (Sunday); ask-box
+# invitations close the first own post on these weekdays (Tuesday, Saturday).
+ROUNDUP_WEEKDAY = 6
+INVITE_WEEKDAYS = (1, 5)
 # Own posts go out between these local (Turkey) hours.
 ORIGINAL_START_HOUR = 10
 ORIGINAL_END_HOUR = 23
@@ -406,8 +410,15 @@ def handle_original(tumblr, brain, state: State, cfg: Config, now: int) -> RunSt
     stats.seen += 1
     state.record_claude_call(None)
     try:
-        # The day's first own post marks a special day, if today is one.
-        decision = brain.write_original(occasion=state.originals_today == 0)
+        # The day's first own post marks a special day, if today is one; on Sundays the
+        # last one looks back on the week; some days the first one invites questions.
+        weekday = datetime.fromtimestamp(now, TR_TZ).weekday()
+        first = state.originals_today == 0
+        decision = brain.write_original(
+            occasion=first,
+            roundup=weekday == ROUNDUP_WEEKDAY and state.originals_today == per_day - 1,
+            invite_asks=first and weekday in INVITE_WEEKDAYS,
+        )
     except LLMUnavailable:
         state.refund_claude_call(None)
         stats.errors += 1

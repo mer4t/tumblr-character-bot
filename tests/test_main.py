@@ -36,6 +36,10 @@ class FakeTumblr:
         self.recent_calls += 1
         return []
 
+    def recent_exchanges(self, limit=80, since=None):
+        self.recent_calls += 1
+        return []
+
     def recent_originals(self):
         return []
 
@@ -53,6 +57,9 @@ class FakeBrain:
     def set_originals_source(self, source):
         self.originals_source = source
 
+    def set_week_source(self, source):
+        self.week_source = source
+
 
 def test_run_wires_recent_comments_lazily(env, monkeypatch):
     seen = {}
@@ -66,7 +73,7 @@ def test_run_wires_recent_comments_lazily(env, monkeypatch):
     monkeypatch.setattr(cli, "handle_mentions", hm)
     monkeypatch.setattr(cli, "handle_likes", lambda *a: RunStats())
     assert cli.main(["run"]) == 0
-    assert seen["source"] == tumblr.recent_comments
+    assert seen["source"] == tumblr.recent_exchanges
     assert tumblr.recent_calls == 0  # not fetched until the brain needs it
 
 

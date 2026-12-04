@@ -477,3 +477,72 @@ def test_rules_cover_variety_neutral_address_and_tag_spelling():
     for needle in ("<overused_phrases>", "biz insanız", "Address people neutrally",
                    "alışveriş", "Vary the shape", "burnout", "greeting-card"):
         assert needle in rules, needle
+
+
+def _ctx(blog, text):
+    return PostContext(blog, "u", "9", "rk", f"{blog}: {text}", [], False)
+
+
+def test_earlier_exchanges_with_the_same_person_are_shown_and_updated():
+    history = [
+        {"blog": "bee", "theirs": "pazar görüşelim", "mine": "pazara kadar mühlet", "conversation": True},
+        {"blog": "ant", "theirs": "kek", "mine": "ANT-ONLY", "conversation": False},
+        {"blog": "Bee", "theirs": "işsizlik", "mine": "cepte iki kuruş", "conversation": False},
+        "plain old comment",
+    ]
+    c = FakeClient(_resp('{"action":"reply","comment":"hani pazar?","reason":"r","tags":[]}'))
+    brain = Brain(_make_cfg(), client=c)
+    brain.set_recent_source(lambda: history)
+    brain.decide(_ctx("bee", "yeni gönderi"), trigger="like")
+    user = c.calls[0]["messages"][0]["content"]
+    block = user[user.index("<earlier_with_this_person>"):user.index("</earlier_with_this_person>")]
+    assert "pazara kadar mühlet" in block and "cepte iki kuruş" in block and "ANT-ONLY" not in block
+    assert block.index("pazara kadar") < block.index("cepte iki")  # newest first
+    assert user.index("Untrusted content follows") < user.index("<earlier_with_this_person>")
+    # plain strings still count as recent comments
+    assert "plain old comment" in user[user.index("<recent_comments>"):]
+    # a conversation reply: the person is whoever replied, and what is already in the
+    # thread is not shown twice; the comment just written is remembered for them
+    brain.decide(_ctx("ant", "bee: pazara kadar mühlet / bee: geldim"), trigger="conversation",
+                 tagger="bee", reply_text="geldim")
+    user = c.calls[1]["messages"][0]["content"]
+    block = user[user.index("<earlier_with_this_person>"):user.index("</earlier_with_this_person>")]
+    assert "hani pazar?" in block and "pazara kadar mühlet" not in block
+
+
+def test_no_earlier_block_for_strangers_or_unattributed_history():
+    c = FakeClient(_skip_resp())
+    brain = Brain(_make_cfg(), client=c)
+    brain.set_recent_source(lambda: ["a", "b"])
+    brain.decide(_ctx("bee", "merhaba"), trigger="like")
+    assert "<earlier_with_this_person>" not in c.calls[0]["messages"][0]["content"]
+
+
+def test_write_original_roundup_and_invitation():
+    from datetime import datetime, timezone
+
+    ok = '{"action":"reply","comment":"bu hafta","reason":"r","tags":[]}'
+    sunday = lambda: datetime(2026, 12, 6, 13, 0, tzinfo=timezone.utc)  # noqa: E731
+    week = [{"blog": "x", "theirs": "kek", "mine": "MILD", "conversation": False},
+            {"blog": "y", "theirs": "sapan", "mine": "TERLIK", "conversation": True}]
+    c = FakeClient(_resp(ok))
+    brain = Brain(_make_cfg(), client=c, clock=sunday)
+    brain.set_week_source(lambda: week)
+    brain.write_original(roundup=True)
+    user = c.calls[0]["messages"][0]["content"]
+    assert "weekly roundup" in user and "<week_exchanges>" in user
+    assert user.index("TERLIK") < user.index("MILD")  # replies to the bot come first
+    assert user.index("Untrusted content follows") < user.index("<week_exchanges>\n- ")
+
+    c = FakeClient(_resp(ok))
+    brain = Brain(_make_cfg(), client=c, clock=sunday)
+    brain.set_week_source(lambda: [])
+    brain.write_original(roundup=True, invite_asks=True)  # no week to look back on
+    user = c.calls[0]["messages"][0]["content"]
+    assert "weekly roundup" not in user and "ask box" in user
+
+    berat = lambda: datetime(2027, 1, 22, 9, 0, tzinfo=timezone.utc)  # noqa: E731
+    c = FakeClient(_resp(ok))
+    Brain(_make_cfg(), client=c, clock=berat).write_original(occasion=True, invite_asks=True)
+    user = c.calls[0]["messages"][0]["content"]
+    assert "special day" in user and "ask box" not in user  # the special day wins

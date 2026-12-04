@@ -259,3 +259,26 @@ def test_recent_originals_found_by_signature_tag():
         ]}))
         assert tagged.recent_originals() == ["own post"]
         assert "tag=my+window" in rsps.calls[0].request.url
+
+
+def test_recent_exchanges_pairs_comments_with_who_they_answered(client):
+    import responses as r
+
+    def reblog(ts, *trail, mine):
+        return {"timestamp": ts, "content": [{"type": "text", "text": mine}],
+                "trail": [{"blog": {"name": b}, "content": [{"type": "text", "text": t}]}
+                          for b, t in trail]}
+
+    posts = [
+        reblog(300, ("bee", "ilk"), ("ownblog", "cevabım"), ("bee", "geri yazdım"), mine="yine ben"),
+        reblog(200, ("ant", "kek yaptım"), mine="ellerine sağlık"),
+        {"timestamp": 150, "trail": [], "content": [{"type": "text", "text": "own post"}]},
+        reblog(100, ("old", "eski"), mine="eski cevap"),
+    ]
+    with r.RequestsMock() as rsps:
+        rsps.add(r.GET, f"{BASE}/blog/ownblog/posts", json=ok({"posts": posts}))
+        got = client.recent_exchanges(limit=10, since=120)
+    assert got == [
+        {"blog": "bee", "theirs": "geri yazdım", "mine": "yine ben", "conversation": True},
+        {"blog": "ant", "theirs": "kek yaptım", "mine": "ellerine sağlık", "conversation": False},
+    ]  # the own post is not an exchange; reading stopped at the post older than `since`

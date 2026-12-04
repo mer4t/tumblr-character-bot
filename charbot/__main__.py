@@ -24,6 +24,9 @@ from .handlers import (
 from .state import load_state, save_state
 from .tumblr_client import TumblrClient
 
+# Most posts read back for the weekly roundup (only the past week's are used).
+WEEK_POSTS = 300
+
 
 def _parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="charbot")
@@ -44,8 +47,9 @@ def _run(args) -> int:
     tumblr = TumblrClient(cfg)
     brain = Brain(cfg)
     # Fetched only if a post actually reaches the LLM, so idle runs make no extra call.
-    brain.set_recent_source(tumblr.recent_comments)
+    brain.set_recent_source(tumblr.recent_exchanges)
     brain.set_originals_source(tumblr.recent_originals)
+    brain.set_week_source(lambda: tumblr.recent_exchanges(WEEK_POSTS, since=now - 7 * 86400))
     try:
         if args.command == "link":
             print(handle_link(args.url, tumblr, brain, state, cfg, now).summary("link"))

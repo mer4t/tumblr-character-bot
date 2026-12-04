@@ -23,6 +23,16 @@ class TumblrError(Exception):
         self.subcode = subcode
 
 
+def _text(blocks: Any) -> str:
+    """The text blocks of an NPF content list, joined."""
+    if not isinstance(blocks, list):
+        return ""
+    return " ".join(
+        b["text"].strip() for b in blocks
+        if isinstance(b, dict) and b.get("type") == "text" and isinstance(b.get("text"), str)
+    ).strip()
+
+
 def _list(resp: Any, field: str) -> list:
     value = resp.get(field) if isinstance(resp, dict) else None
     return list(value) if isinstance(value, list) else []
@@ -86,28 +96,53 @@ class TumblrClient:
             return resp["post"]
         return resp
 
-    def _own_texts(self, limit: int, reblogs: bool, tag: str | None = None) -> list[str]:
-        """Text of the bot's latest reblogs (or own posts), newest first, paging until
-        `limit` texts are found or the posts run out (at most `limit` posts are read)."""
-        texts: list[str] = []
+    def _own_posts(self, limit: int, tag: str | None = None, since: int | None = None):
+        """The bot's latest posts, newest first, read in pages of PAGE_SIZE: at most
+        `limit` posts, stopping early at posts older than `since` (a Unix time)."""
         for offset in range(0, max(limit, 1), PAGE_SIZE):
             params = {"npf": "true", "limit": min(PAGE_SIZE, limit - offset), "offset": offset}
             if tag:
                 params["tag"] = tag
             posts = _list(self._request("GET", f"/blog/{self._blog}/posts", params=params), "posts")
             for post in posts:
-                if not isinstance(post, dict) or bool(post.get("trail")) != reblogs:
+                if not isinstance(post, dict):
                     continue
-                blocks = post.get("content") if isinstance(post.get("content"), list) else []
-                text = " ".join(
-                    b["text"].strip() for b in blocks
-                    if isinstance(b, dict) and b.get("type") == "text" and isinstance(b.get("text"), str)
-                ).strip()
-                if text:
-                    texts.append(text)
-            if len(texts) >= limit or len(posts) < params["limit"]:
-                break
-        return texts[:limit]
+                if since is not None and isinstance(post.get("timestamp"), int) \
+                        and post["timestamp"] < since:
+                    return
+                yield post
+            if len(posts) < params["limit"]:
+                return
+
+    def _own_texts(self, limit: int, reblogs: bool, tag: str | None = None) -> list[str]:
+        """Text of the bot's latest reblogs (or own posts), newest first; at most
+        `limit` posts are read."""
+        texts = []
+        for post in self._own_posts(limit, tag):
+            if bool(post.get("trail")) == reblogs and (text := _text(post.get("content"))):
+                texts.append(text)
+        return texts
+
+    def recent_exchanges(self, limit: int = 80, since: int | None = None) -> list[dict]:
+        """The bot's latest comments with whom they answered, newest first:
+        {"blog", "theirs", "mine", "conversation"}. "theirs" is what that blog wrote in
+        the post the bot reblogged; "conversation" is true when it was a reply to the bot."""
+        found = []
+        for post in self._own_posts(limit, since=since):
+            trail = post.get("trail") if isinstance(post.get("trail"), list) else []
+            mine = _text(post.get("content"))
+            if not trail or not mine or not isinstance(trail[-1], dict):
+                continue
+            blog = trail[-1].get("blog") if isinstance(trail[-1].get("blog"), dict) else {}
+            earlier = [t.get("blog", {}).get("name") for t in trail[:-1] if isinstance(t, dict)
+                       and isinstance(t.get("blog"), dict)]
+            found.append({
+                "blog": blog.get("name") if isinstance(blog.get("name"), str) else None,
+                "theirs": _text(trail[-1].get("content")),
+                "mine": mine,
+                "conversation": self._blog in earlier,
+            })
+        return found
 
     def recent_comments(self, limit: int = 40) -> list[str]:
         """Text the bot itself added to its latest reblogs, newest first."""
