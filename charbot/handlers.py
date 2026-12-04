@@ -354,6 +354,9 @@ def _process_ask(tumblr, brain, state, cfg, now, ask, stats) -> bool | None:
     except (KeyError, TypeError):
         stats.skipped += 1
         return True
+    if ctx.adult:  # never sent to the model, never answered
+        stats.skipped += 1
+        return True
     state.record_claude_call(asker)
     try:
         decision = brain.decide(ctx, trigger="ask", tagger=asker, tagger_is_author=True)

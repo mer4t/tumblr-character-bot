@@ -353,3 +353,13 @@ def test_reblog_tags_are_config_then_model_without_duplicates():
     act(tumblr=t, brain=b, state=State(secret="s"), cfg=c, ctx=make_ctx(), trigger="like",
         stats=RunStats(), now=1)
     assert t.sent_tags == ("sig", "sabah")
+
+
+def test_adult_reply_text_is_skipped_before_the_model():
+    s = State(secret="s")
+    b = FakeBrain(Decision("reply", "x", "r"))
+    t = FakeTumblr()
+    ctx = PostContext("bee", "u", "9", "rk", "bee: kek", [], False)
+    assert act(tumblr=t, brain=b, state=s, cfg=make_cfg(), ctx=ctx, trigger="conversation",
+               stats=RunStats(), now=NOW, tagger="ant", reply_text="18+ link biyoda")
+    assert b.calls == 0 and t.reblogs == [] and s.claude_calls_today == 0

@@ -23,9 +23,80 @@ class PostContext:
     has_media: bool
     # One URL per image block (a mid-size variant), in reading order; fetched later.
     image_urls: tuple[str, ...] = ()
+    # Marked as adult content by its tags, its words or Tumblr's own labels: never
+    # sent to the model (see is_adult_post).
+    adult: bool = False
 
 
 _ID = re.compile(r"\d+$")
+
+# Adult-content tags, compared after lowercasing and dropping '#', spaces, '-' and '_'.
+_ADULT_TAGS = frozenset({
+    "nsfw", "nsft", "18+", "+18", "18plus", "r18", "adult", "adultcontent", "porn",
+    "porno", "pornografi", "pornography", "xxx", "nude", "nudes", "nudity", "naked",
+    "explicit", "sexual", "sex", "onlyfans", "ifşa", "ifsa", "erotik", "erotic",
+    "erotica", "çıplak", "ciplak", "lewd", "hentai", "smut", "kink", "fetish", "bdsm",
+    "boudoir", "seks",
+})
+# Parts that mark a tag wherever they appear in it ("nsfwart", "onlyfanslink").
+_ADULT_TAG_PARTS = ("nsfw", "onlyfans", "hentai", "xxx", "porno")
+# Unambiguous words in the text itself ("foodporn" does not count: whole words only).
+_ADULT_TEXT = re.compile(
+    r"(?<!\w)(?:porn\w*|onlyfans|nsfw|hentai|xxx|nudes|erotik\w*)(?!\w)"
+    r"|(?<![\w+])(?:\+18|18\+)(?![\w+])",
+    re.IGNORECASE,
+)
+# Words in Tumblr's own classification strings that mean adult content.
+_ADULT_CLASS_WORDS = ("nsfw", "adult", "explicit", "mature", "sensitive", "sexual")
+
+
+def _norm_tag(tag: str) -> str:
+    return re.sub(r"[\s#_-]+", "", tag.lower())
+
+
+def is_adult_tag(tag: str) -> bool:
+    t = _norm_tag(tag)
+    return t in _ADULT_TAGS or any(p in t for p in _ADULT_TAG_PARTS)
+
+
+def is_adult_text(text: str | None) -> bool:
+    return bool(text) and _ADULT_TEXT.search(text) is not None
+
+
+def _labelled(value) -> bool:
+    """Whether a community-label value says the post carries a label. Its exact
+    shape is not documented, so: True, a non-neutral string, or anything holding one
+    (`{"has_community_label": false, "categories": []}` is not labelled)."""
+    if value is True:
+        return True
+    if isinstance(value, str):
+        return value.strip().lower() not in ("", "none", "clean", "false", "0", "no")
+    if isinstance(value, list):
+        return any(_labelled(v) for v in value)
+    if isinstance(value, dict):
+        return any(_labelled(v) for v in value.values())
+    return False
+
+
+def _adult_labels(post: dict) -> bool:
+    """Tumblr's own marks: a community label on the post, an adult/NSFW flag on the
+    post or on any blog in it, or an adult classification."""
+    if post.get("is_nsfw") is True:
+        return True
+    if any("community_label" in str(k).lower() and _labelled(v) for k, v in post.items()):
+        return True
+    classification = post.get("classification")
+    if isinstance(classification, str) and any(
+        w in classification.lower() for w in _ADULT_CLASS_WORDS
+    ):
+        return True
+    blogs = [_blog(post), *(_blog(t) for t in _dicts(post.get("trail")))]
+    return any(b.get("is_nsfw") is True or b.get("is_adult") is True for b in blogs)
+
+
+def is_adult_post(post: dict, text: str, tags: list[str]) -> bool:
+    return (any(is_adult_tag(t) for t in tags) or is_adult_text(text)
+            or _adult_labels(post))
 
 
 def parse_post_url(url: str) -> PostRef:
@@ -124,7 +195,7 @@ def ask_context(post: dict, asker: str | None) -> PostContext:
     images: list[str] = []
     text, media = _flatten([blocks[i] for i in indices] if indices else blocks, images)
     return replace(ctx, text=f"{asker or 'anonim'}: {text}", has_media=media,
-                   image_urls=tuple(images))
+                   image_urls=tuple(images), adult=ctx.adult or is_adult_text(text))
 
 
 def post_context_from_api(post: dict) -> PostContext:
@@ -145,14 +216,17 @@ def post_context_from_api(post: dict) -> PostContext:
         has_media = has_media or media
         if text:
             lines.append(f"{part_name}: {text}")
-    tags = post.get("tags")
+    raw_tags = post.get("tags")
+    tags = [t for t in raw_tags if isinstance(t, str)] if isinstance(raw_tags, list) else []
+    text = "\n".join(lines)
     return PostContext(
         blog_name=name,
         blog_uuid=uuid,
         post_id=post_id,
         reblog_key=_str(post.get("reblog_key")),
-        text="\n".join(lines),
-        tags=[t for t in tags if isinstance(t, str)] if isinstance(tags, list) else [],
+        text=text,
+        tags=tags,
         has_media=has_media,
         image_urls=tuple(images),
+        adult=is_adult_post(post, text, tags),
     )

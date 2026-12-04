@@ -128,3 +128,54 @@ def test_ask_context_uses_ask_blocks_and_asker():
             "layout": [{"type": "ask", "blocks": [0, 7]}]}
     assert ask_context(post, "bee").text == "bee: soru?"
     assert ask_context(post, None).text == "anonim: soru?"
+
+
+def _api_post(**extra):
+    post = {"id_string": "5", "blog_name": "bee", "tags": [],
+            "content": [{"type": "text", "text": "bugün kek yaptım"}], "trail": []}
+    post.update(extra)
+    return post
+
+
+@pytest.mark.parametrize("extra", [
+    {"tags": ["NSFW"]},
+    {"tags": ["#18+"]},
+    {"tags": ["not safe", "nsfw art"]},
+    {"tags": ["Only Fans link"]},
+    {"tags": ["ifşa"]},
+    {"content": [{"type": "text", "text": "yeni porno sitesi"}]},
+    {"content": [{"type": "text", "text": "OnlyFans hesabım biyoda"}]},
+    {"content": [{"type": "text", "text": "+18 içerik"}]},
+    {"trail": [{"blog": {"name": "x"}, "content": [{"type": "text", "text": "nsfw ahead"}]}]},
+    {"is_nsfw": True},
+    {"community_label": "mature"},
+    {"community_labels": {"has_community_label": True, "categories": ["sexual_themes"]}},
+    {"classification": "explicit"},
+    {"blog": {"name": "bee", "is_adult": True}},
+])
+def test_adult_posts_are_flagged_by_tags_text_or_labels(extra):
+    assert post_context_from_api(_api_post(**extra)).adult
+
+
+@pytest.mark.parametrize("extra", [
+    {},
+    {"tags": ["foodporn", "kek", "sexy food"]},  # whole tags/words only
+    {"content": [{"type": "text", "text": "2018+ yılları arası, sussex gezisi"}]},
+    {"community_labels": {"has_community_label": False, "categories": []}},
+    {"community_label": "none"},
+    {"classification": "clean"},
+    {"is_nsfw": False, "blog": {"name": "bee", "is_adult": False}},
+])
+def test_ordinary_posts_are_not_flagged(extra):
+    assert not post_context_from_api(_api_post(**extra)).adult
+
+
+def test_ask_text_is_checked_too():
+    from charbot.posts import ask_context
+
+    ask = {"id_string": "7", "blog_name": "ownblog", "tags": [],
+           "content": [{"type": "text", "text": "nudes atar mısın"}],
+           "layout": [{"type": "ask", "blocks": [0]}]}
+    assert ask_context(ask, "bee").adult
+    ask["content"][0]["text"] = "kek tarifi verir misin"
+    assert not ask_context(ask, "bee").adult

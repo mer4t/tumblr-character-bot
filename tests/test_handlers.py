@@ -1069,3 +1069,42 @@ def test_original_flags_roundup_on_sundays_and_invitations_on_some_days():
     handle_original(OrigTumblr(), b, s2, ocfg(), at(8, 17))
     assert b.flags == [(True, False, False), (False, True, False),
                        (True, False, True), (False, False, False)]
+
+
+class AdultTumblr(FakeTumblr):
+    def get_post(self, blog, post_id):
+        post = super().get_post(blog, post_id)
+        post["tags"] = ["nsfw"]
+        return post
+
+
+def test_adult_posts_never_reach_the_model_or_the_budgets():
+    s = mstate()
+    b = FakeBrain()
+    t = AdultTumblr(notifications=[load("notif_mention_post.json")], likes=load("likes.json"))
+    stats = handle_mentions(t, b, s, cfg(), NOW)
+    assert stats.skipped == 1 and stats.published == 0
+    assert s.is_handled(s.key("notif", "9001"))  # not retried
+    stats = handle_likes(t, b, s, cfg(), NOW)
+    assert stats.skipped == 2 and t.reblogs == []
+    assert b.calls == [] and s.claude_calls_today == 0 and s.published_today == 0
+
+
+def test_adult_post_in_link_mode_leaves_a_note_instead():
+    b = FakeBrain()
+    t = AdultTumblr()
+    stats = handle_link("https://www.tumblr.com/mossyfern/4243", t, b, mstate(), cfg(), NOW)
+    assert stats.drafted == 1 and t.reblogs == [] and "yetişkin" in t.notes[0]
+    assert b.calls == []
+
+
+def test_adult_asks_are_skipped_without_a_model_call():
+    from charbot.handlers import handle_asks
+
+    s = State(secret="s")
+    t = AskTumblr(inbox=[ask(1, "onlyfans hesabın var mı")])
+    b = AskBrain()
+    stats = handle_asks(t, b, s, cfg(), NOW)
+    assert stats.skipped == 1 and b.calls == [] and t.answers == []
+    assert s.claude_calls_today == 0
+    assert handle_asks(t, b, s, cfg(), NOW).seen == 0  # handled, not asked again

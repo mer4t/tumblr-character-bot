@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from .brain import LLMError, LLMUnavailable, Trigger
 from .config import Config
 from .npf import Mention, build_comment_content
-from .posts import PostContext
+from .posts import PostContext, is_adult_text
 from .state import State
 from .tumblr_client import TumblrError
 
@@ -127,6 +127,14 @@ def act(
         stats.skipped += 1
         return True
     if is_own_blog(ctx.blog_name, cfg):
+        stats.skipped += 1
+        state.mark_handled(post_key, now)
+        return True
+    if ctx.adult or is_adult_text(reply_text):
+        # Adult content never reaches the model and is not answered.
+        if trigger == "link":
+            note = f"yorum yazılmadı (yetişkin içerik): {_post_url(ctx)}"
+            return _submit(lambda: tumblr.create_draft_note(note), outcome="drafted", **submit)
         stats.skipped += 1
         state.mark_handled(post_key, now)
         return True
