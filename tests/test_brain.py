@@ -546,3 +546,13 @@ def test_write_original_roundup_and_invitation():
     Brain(_make_cfg(), client=c, clock=berat).write_original(occasion=True, invite_asks=True)
     user = c.calls[0]["messages"][0]["content"]
     assert "special day" in user and "ask box" not in user  # the special day wins
+
+
+def test_comment_trigger_names_the_commenter_and_has_a_rule():
+    c = FakeClient(_skip_resp())
+    Brain(_make_cfg(), client=c).decide(_ctx("ownblog", "kek yaptım"), trigger="comment",
+                                        tagger="bee", tagger_is_author=False, reply_text="tarif?")
+    user = c.calls[0]["messages"][0]["content"]
+    assert "Trigger: comment" in user and "Comment by: bee" in user and "Called in by" not in user
+    rules = (__import__("pathlib").Path(__file__).parent.parent / "charbot" / "rules.md").read_text(encoding="utf-8")
+    assert "trigger is `comment`" in rules

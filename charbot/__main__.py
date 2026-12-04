@@ -14,6 +14,7 @@ from .config import ConfigError, load_config
 from .handlers import (
     HANDLED_WINDOW_DAYS,
     handle_asks,
+    handle_comments,
     handle_conversations,
     handle_likes,
     handle_link,
@@ -61,6 +62,7 @@ def _run(args) -> int:
                 ("mentions", handle_mentions),
                 ("tagged", handle_tagged),
                 ("conversations", handle_conversations),
+                ("comments", handle_comments),
                 ("asks", handle_asks),
                 ("likes", handle_likes),
                 ("original", handle_original),

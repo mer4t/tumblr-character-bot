@@ -282,3 +282,25 @@ def test_recent_exchanges_pairs_comments_with_who_they_answered(client):
         {"blog": "bee", "theirs": "geri yazdım", "mine": "yine ben", "conversation": True},
         {"blog": "ant", "theirs": "kek yaptım", "mine": "ellerine sağlık", "conversation": False},
     ]  # the own post is not an exchange; reading stopped at the post older than `since`
+
+
+@responses.activate
+def test_reply_body_and_reply_notes(client):
+    responses.add(responses.POST, f"{BASE}/user/post/reply", json=ok({"reply_id": "77"}))
+    assert client.reply("pb", "5", "rk", "selam", parent_reply_id="9") == "77"
+    body = json.loads(responses.calls[0].request.body)
+    assert body == {"post_id": "5", "reblog_key": "rk", "tumblelog": "pb", "reply_as": "ownblog",
+                    "reply_text": "selam", "parent_reply_id": "9", "target_reply_id": "9"}
+    responses.add(responses.POST, f"{BASE}/user/post/reply", json=ok({}))
+    assert client.reply("pb", "5", "rk", "@x selam", formatting=[{"type": "mention"}]) is None
+    body = json.loads(responses.calls[1].request.body)
+    assert "parent_reply_id" not in body and body["formatting"] == [{"type": "mention"}]
+    responses.add(responses.POST, f"{BASE}/user/post/reply", status=404,
+                  json={"meta": {"status": 404, "msg": "Not Found"}, "response": []})
+    with pytest.raises(TumblrError) as e:
+        client.reply("pb", "5", "rk", "x", parent_reply_id="1")
+    assert e.value.status == 404
+    responses.add(responses.GET, f"{BASE}/blog/ownblog/notes", json=ok({"notes": [
+        {"type": "reply", "blog_name": "a", "timestamp": 1.5}, {"type": "like", "blog_name": "b"}]}))
+    assert client.reply_notes("ownblog", "5") == [{"type": "reply", "blog_name": "a", "timestamp": 1.5}]
+    assert "mode=replies" in responses.calls[-1].request.url

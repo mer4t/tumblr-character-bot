@@ -1,6 +1,7 @@
 """Mention, like and link handlers. Pull work from Tumblr, call act(), move cursors."""
 from __future__ import annotations
 
+import math
 import re
 from dataclasses import dataclass
 from datetime import datetime
@@ -19,7 +20,7 @@ from .actions import (
 from .brain import TR_TZ, LLMError, LLMUnavailable
 from .config import Config
 from .npf import Mention
-from .posts import PostRef, ask_context, parse_post_url, post_context_from_api
+from .posts import PostRef, ask_context, is_adult_text, parse_post_url, post_context_from_api
 from .state import State
 from .tumblr_client import TumblrError
 
@@ -28,6 +29,17 @@ from .tumblr_client import TumblrError
 MENTION_TYPES = ["note_mention", "mention_in_post", "mention_in_reply"]
 # Someone reblogging a bot post with added text is a reply to the bot.
 CONVERSATION_TYPES = ["reblog"]
+# Someone commenting under one of the bot's posts.
+COMMENT_TYPES = ["reply"]
+# Longest comment Tumblr takes as a reply.
+MAX_REPLY_LEN = 475
+# Tumblr reply ids: (milliseconds since 1e12 ms) << 20 | worker << 14 | sequence. The
+# notes give a comment's time to the microsecond but not its id, so the id is found by
+# trying the workers seen in live ids (8-15, sequence 0, rarely 1): a wrong id is refused
+# with 404 and nothing is posted.
+REPLY_ID_EPOCH_MS = 1_000_000_000_000
+REPLY_ID_WORKERS = range(8, 16)
+REPLY_ID_SEQUENCES = (0, 1)
 # Bot answers per person per thread; the exchange then ends.
 MAX_THREAD_REPLIES = 3
 # The weekly roundup is the day's last own post on this weekday (Sunday); ask-box
@@ -310,6 +322,160 @@ def handle_conversations(tumblr, brain, state: State, cfg: Config, now: int) -> 
 
     _drain([(key, found) for _, key, found in items], process, state, now, stats)
     return stats
+
+
+def reply_id_candidates(timestamp: float) -> list[str]:
+    """Possible reply ids of a comment made at `timestamp` (seconds, from the notes)."""
+    high = (math.floor(timestamp * 1000) - REPLY_ID_EPOCH_MS) << 20
+    return [str(high | (w << 14) | s) for s in REPLY_ID_SEQUENCES for w in REPLY_ID_WORKERS]
+
+
+@dataclass(frozen=True)
+class Comment:
+    post: PostRef
+    reblog_key: str
+    author: str
+    author_uuid: str
+    text: str
+    timestamp: int
+
+
+def _comment(notification, cfg: Config) -> Comment | None:
+    """A comment under one of our own posts (not in a community, not by us)."""
+    n = notification
+    if n.get("type") != "reply" or n.get("community"):
+        return None
+    author, post_id, key, text = (n.get("from_tumblelog_name"), n.get("target_post_id"),
+                                  n.get("reblog_key"), n.get("reply_text"))
+    if not all(isinstance(v, str) and v.strip() for v in (author, post_id, key, text)):
+        return None
+    if is_own_blog(author, cfg) or not is_own_blog(n.get("target_tumblelog_name"), cfg):
+        return None
+    uuid = n.get("from_tumblelog_uuid")
+    return Comment(PostRef(cfg.blog_name, post_id), key, author,
+                   uuid if isinstance(uuid, str) else "", text.strip(), n["timestamp"])
+
+
+def handle_comments(tumblr, brain, state: State, cfg: Config, now: int) -> RunStats:
+    """Answer comments under the bot's posts, in the comment's own thread, at most
+    MAX_THREAD_REPLIES times per person per post."""
+    stats = RunStats()
+    if state.comments_since is None:
+        state.comments_since = now
+        return stats
+    try:
+        notifications = tumblr.notifications(COMMENT_TYPES)
+    except TumblrError:
+        stats.errors += 1
+        return stats
+    cutoff = max(state.comments_since, now - HANDLED_WINDOW_DAYS * 86400)
+    items = []
+    for n in notifications:
+        if not isinstance(n, dict) or n.get("id") is None or not isinstance(n.get("timestamp"), int):
+            continue
+        if n["timestamp"] < cutoff:
+            continue
+        found = _comment(n, cfg)
+        if found is not None:
+            items.append((n["timestamp"], state.key("comment", str(n["id"])), found))
+    items.sort(key=lambda i: i[0])
+    _drain([(key, c) for _, key, c in items],
+           lambda c: _process_comment(tumblr, brain, state, cfg, now, c, stats), state, now, stats)
+    return stats
+
+
+def _process_comment(tumblr, brain, state, cfg, now, c: Comment, stats) -> bool:
+    who = c.author
+    if not state.blog_allowed(who, cfg.per_blog_limit) or not state.tagger_budget_left(
+        who, TAGGER_BUDGET_FACTOR * cfg.per_blog_limit
+    ):
+        stats.skipped += 1
+        return True
+    slots = [state.key("cthread", c.post.post_id, who.lower(), str(i))
+             for i in range(MAX_THREAD_REPLIES)]
+    free = [k for k in slots if not state.is_handled(k)]
+    if not free:
+        stats.skipped += 1
+        return True
+    if not (state.can_publish(cfg.daily_limit)
+            and state.claude_budget_left(CLAUDE_BUDGET_FACTOR * cfg.daily_limit)):
+        raise OwnDailyLimit
+    try:
+        ctx = _context(tumblr, c.post)
+    except _Skip:
+        stats.skipped += 1
+        return True
+    except _Retry:
+        stats.errors += 1
+        return False
+    if ctx.adult or is_adult_text(c.text):
+        stats.skipped += 1
+        return True
+    state.record_claude_call(who)
+    try:
+        decision = brain.decide(ctx, trigger="comment", tagger=who, tagger_is_author=False,
+                                reply_text=c.text)
+    except LLMUnavailable as e:
+        state.refund_claude_call(who)
+        stats.errors += 1
+        raise StopRun from e
+    except LLMError:
+        stats.errors += 1
+        return False
+    if decision.action == "skip":
+        stats.skipped += 1
+        return True
+    if decision.action == "sensitive":
+        note = f"yoruma önerilen cevap ({c.text[:200]}): {decision.comment}"
+        try:
+            tumblr.create_draft_note(note)
+            stats.drafted += 1
+        except TumblrError:
+            stats.errors += 1
+        return True
+    state.record_publish(who)
+    try:
+        _post_reply(tumblr, state, c, decision.comment[:MAX_REPLY_LEN], now)
+    except TumblrError as e:
+        if 400 <= e.status < 500:
+            state.refund_publish(who)
+        if e.status == 403 and e.subcode == DAILY_LIMIT_SUBCODE:
+            raise StopRun from e
+        stats.errors += 1
+        return True  # never risk answering twice
+    state.mark_handled(free[0], now)
+    stats.published += 1
+    return True
+
+
+def _post_reply(tumblr, state: State, c: Comment, text: str, now: int) -> None:
+    """Under the person's thread if the bot answered them on this post before, else
+    under their comment (its id found from its time), else as a plain comment that
+    @mentions them."""
+    post = (c.post.blog, c.post.post_id, c.reblog_key)
+    root_key = state.key("root", c.post.post_id, c.author.lower())
+    known = state.thread_roots.get(root_key)
+    roots = [known[0]] if isinstance(known, list) and known else []
+    if not roots:
+        for note in tumblr.reply_notes(c.post.blog, c.post.post_id):
+            ts = note.get("timestamp")
+            if (isinstance(ts, (int, float)) and abs(ts - c.timestamp) < 2
+                    and str(note.get("blog_name", "")).lower() == c.author.lower()):
+                roots = reply_id_candidates(ts)
+                break
+    for root in roots:
+        try:
+            tumblr.reply(*post, text, parent_reply_id=root)
+        except TumblrError as e:
+            if e.status == 404:
+                continue  # not this id; nothing was posted
+            raise
+        state.thread_roots[root_key] = [root, now]
+        return
+    mention = f"@{c.author}"
+    formatting = ([{"type": "mention", "start": 0, "end": len(mention),
+                    "blog": {"uuid": c.author_uuid}}] if c.author_uuid else None)
+    tumblr.reply(*post, f"{mention} {text}"[:MAX_REPLY_LEN], formatting=formatting)
 
 
 def _is_ask(post) -> bool:

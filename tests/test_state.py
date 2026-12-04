@@ -163,3 +163,14 @@ def test_refund_claude_call_undoes_record():
     s.refund_claude_call(None)
     assert s.claude_calls_today == 0
     assert s.attempts_per_blog_today == {}
+
+
+def test_comment_cursor_and_thread_roots_roundtrip_and_prune(tmp_path):
+    s = State(secret=SECRET, comments_since=5, thread_roots={"k": ["123", 1_000_000]})
+    path = tmp_path / "state.json"
+    save_state(s, path)
+    loaded = load_state(path, SECRET)
+    assert loaded.comments_since == 5 and loaded.thread_roots == {"k": ["123", 1_000_000]}
+    loaded.thread_roots["new"] = ["9", 1_000_000 + 40 * 86400]
+    loaded.prune(1_000_000 + 40 * 86400)
+    assert loaded.thread_roots == {"new": ["9", 1_000_000 + 40 * 86400]}

@@ -1108,3 +1108,130 @@ def test_adult_asks_are_skipped_without_a_model_call():
     assert stats.skipped == 1 and b.calls == [] and t.answers == []
     assert s.claude_calls_today == 0
     assert handle_asks(t, b, s, cfg(), NOW).seen == 0  # handled, not asked again
+
+
+# Real pair seen live: a comment made at this time had this reply id.
+LIVE_TS, LIVE_ID = 1796387028.467376, "835072324762058752"
+
+
+def test_reply_id_candidates_cover_the_live_id():
+    from charbot.handlers import reply_id_candidates
+
+    got = reply_id_candidates(LIVE_TS)
+    assert LIVE_ID in got and len(got) == 16 and len(set(got)) == 16
+    assert reply_id_candidates(1796387072.937664)[7] == "835072371392233472"
+
+
+def comment_notif(i=1, who="bee", text="çay mı kahve mi", ts=SINCE + 10, **extra):
+    n = {"id": str(700 + i), "type": "reply", "timestamp": ts, "from_tumblelog_name": who,
+         "from_tumblelog_uuid": f"t:{who}", "target_post_id": "55", "target_tumblelog_name": "ownblog",
+         "reblog_key": "rk55", "reply_text": text}
+    n.update(extra)
+    return n
+
+
+class CommentTumblr(FakeTumblr):
+    def __init__(self, notes=(), real_id=LIVE_ID, notes_ts=LIVE_TS, reply_exc=None, **kw):
+        super().__init__(notifications=notes, **kw)
+        self.real_id, self.notes_ts, self.reply_exc = real_id, notes_ts, reply_exc
+        self.replies = []  # successful ones
+        self.tries = 0
+        self.notes_calls = 0
+
+    def reply_notes(self, blog, post_id):
+        self.notes_calls += 1
+        return [{"type": "reply", "blog_name": "someone", "timestamp": self.notes_ts - 50},
+                {"type": "reply", "blog_name": "Bee", "timestamp": self.notes_ts}]
+
+    def reply(self, blog, post_id, key, text, parent_reply_id=None, target_reply_id=None,
+              formatting=None):
+        self.tries += 1
+        if self.reply_exc:
+            raise self.reply_exc
+        if parent_reply_id is not None and parent_reply_id != self.real_id:
+            raise TumblrError(404)
+        self.replies.append((blog, post_id, key, text, parent_reply_id, formatting))
+        return "999"
+
+
+def comstate():
+    return State(secret="s", comments_since=SINCE)
+
+
+def test_comments_first_run_only_sets_cursor():
+    from charbot.handlers import handle_comments
+
+    s = State(secret="s")
+    t = CommentTumblr([comment_notif()])
+    assert handle_comments(t, FakeBrain(), s, cfg(), NOW).seen == 0
+    assert s.comments_since == NOW and t.tries == 0
+
+
+def test_comment_answered_in_its_own_thread_then_in_the_same_thread():
+    from charbot.handlers import handle_comments
+
+    s, b = comstate(), FakeBrain()
+    notif_ts = int(LIVE_TS)
+    t = CommentTumblr([comment_notif(1, ts=notif_ts)])
+    stats = handle_comments(t, b, s, cfg(), notif_ts + 60)
+    assert stats.published == 1 and len(t.replies) == 1
+    blog, post_id, key, text, parent, formatting = t.replies[0]
+    assert (blog, post_id, key, text, parent) == ("ownblog", "55", "rk55", "nice", LIVE_ID)
+    ctx, kw = b.calls[0]
+    assert ctx.post_id == "55" and kw["trigger"] == "comment" and kw["tagger"] == "bee"
+    assert kw["reply_text"] == "çay mı kahve mi" and kw["tagger_is_author"] is False
+    assert s.published_today == 1 and s.claude_calls_today == 1
+    # the same person again on the same post: straight into the known thread
+    t2 = CommentTumblr([comment_notif(2, ts=notif_ts + 30)], notes_ts=0)
+    handle_comments(t2, b, s, cfg(), notif_ts + 90)
+    assert t2.replies[0][4] == LIVE_ID and t2.tries == 1 and t2.notes_calls == 0
+    assert handle_comments(t2, b, s, cfg(), notif_ts + 99).seen == 0  # not answered twice
+
+
+def test_comment_falls_back_to_a_plain_mention_when_its_id_is_not_found():
+    from charbot.handlers import handle_comments
+
+    s = comstate()
+    t = CommentTumblr([comment_notif(ts=int(LIVE_TS))], real_id="nope")
+    assert handle_comments(t, FakeBrain(), s, cfg(), int(LIVE_TS) + 60).published == 1
+    assert t.tries == 17  # 16 refused ids, nothing posted, then the plain comment
+    _, _, _, text, parent, formatting = t.replies[0]
+    assert parent is None and text == "@bee nice"
+    assert formatting == [{"type": "mention", "start": 0, "end": 4, "blog": {"uuid": "t:bee"}}]
+    assert s.thread_roots == {}
+
+
+def test_comments_skipped_own_community_foreign_adult_and_after_three_in_a_thread():
+    from charbot.handlers import handle_comments
+
+    s, b = comstate(), FakeBrain()
+    notes = [comment_notif(1, who="ownblog"), comment_notif(2, community={"name": "x"}),
+             comment_notif(3, target_tumblelog_name="other"), comment_notif(4, text="")]
+    t = CommentTumblr(notes)
+    assert handle_comments(t, b, s, cfg(), NOW).seen == 0 and b.calls == []
+    t = CommentTumblr([comment_notif(5, text="onlyfans linkim biyoda")])
+    assert handle_comments(t, b, s, cfg(), NOW).skipped == 1 and b.calls == []
+    t = CommentTumblr([comment_notif(10 + i, ts=SINCE + 10 + i) for i in range(5)])
+    stats = handle_comments(t, b, s, cfg(per_blog_limit=10), NOW)
+    assert stats.published == 3 and stats.skipped == 2
+
+
+def test_comment_skip_sensitive_and_errors():
+    from charbot.handlers import handle_comments
+
+    t = CommentTumblr([comment_notif()])
+    s = comstate()
+    stats = handle_comments(t, AskBrain(Decision("skip", "", "r")), s, cfg(), NOW)
+    assert stats.skipped == 1 and t.tries == 0
+    t = CommentTumblr([comment_notif()])
+    stats = handle_comments(t, AskBrain(Decision("sensitive", "ay kuzum", "heavy")), comstate(), cfg(), NOW)
+    assert stats.drafted == 1 and t.tries == 0 and "ay kuzum" in t.notes[0]
+    s = comstate()
+    t = CommentTumblr([comment_notif()], reply_exc=TumblrError(400))
+    stats = handle_comments(t, FakeBrain(), s, cfg(), NOW)
+    assert stats.errors == 1 and s.published_today == 0
+    assert handle_comments(t, FakeBrain(), s, cfg(), NOW).seen == 0  # never retried
+    s = comstate()
+    t = CommentTumblr([comment_notif()])
+    stats = handle_comments(t, FakeBrain(exc=LLMRateLimited("q")), s, cfg(), NOW)
+    assert stats.stopped and s.claude_calls_today == 0 and t.tries == 0

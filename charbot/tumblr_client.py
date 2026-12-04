@@ -210,5 +210,32 @@ class TumblrClient:
         resp = self._request("GET", "/tagged", params={"tag": tag})
         return list(resp) if isinstance(resp, list) else []
 
+    def reply_notes(self, blog: str, post_id: str) -> list[dict]:
+        """The comments (reply notes) on a post, newest first: blog_name, timestamp
+        (to the microsecond), reply_text. Tumblr gives no reply ids here."""
+        resp = self._request("GET", f"/blog/{blog}/notes",
+                             params={"id": post_id, "mode": "replies"})
+        return [n for n in _list(resp, "notes") if n.get("type") == "reply"]
+
+    def reply(self, post_blog: str, post_id: str, reblog_key: str, text: str, *,
+              parent_reply_id: str | None = None, target_reply_id: str | None = None,
+              formatting: list[dict] | None = None) -> str | None:
+        """Comment on a post as the bot, under the comment `parent_reply_id` when given
+        (the thread's first comment; `target_reply_id` is the one answered). This is
+        the call Tumblr's own site makes; it is not in the public API docs. A wrong
+        reply id is refused with 404 and nothing is posted. Returns the new reply id."""
+        body: dict[str, Any] = {
+            "post_id": post_id, "reblog_key": reblog_key, "tumblelog": post_blog,
+            "reply_as": self._blog, "reply_text": text,
+        }
+        if parent_reply_id:
+            body["parent_reply_id"] = parent_reply_id
+            body["target_reply_id"] = target_reply_id or parent_reply_id
+        if formatting:
+            body["formatting"] = formatting
+        resp = self._request("POST", "/user/post/reply", json=body)
+        rid = resp.get("reply_id") if isinstance(resp, dict) else None
+        return rid if isinstance(rid, str) else None
+
     def create_draft_note(self, text: str) -> str:
         return self._create({"content": [{"type": "text", "text": text}], "state": "draft"})

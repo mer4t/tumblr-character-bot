@@ -26,7 +26,8 @@ from .config import Config, clean_tag, require_api_key
 from .occasions import occasions
 from .posts import PostContext
 
-Trigger = Literal["mention_post", "mention_reply", "conversation", "ask", "like", "link"]
+Trigger = Literal["mention_post", "mention_reply", "conversation", "comment", "ask", "like",
+                  "link"]
 
 _BETAS = ["server-side-fallback-2026-07-01"]
 _ACTIONS = ("reply", "sensitive", "skip")
@@ -290,6 +291,8 @@ def _user_message(
         lines.append(time_line)
     if trigger == "ask":
         lines.append(f"Asked by: {tagger or 'anonymous'}")
+    elif trigger == "comment":
+        lines.append(f"Comment by: {tagger}")
     elif tagger:
         lines.append(f"Called in by: {tagger}")
         lines.append(f"Caller is the post's author: {'yes' if tagger_is_author else 'no'}")

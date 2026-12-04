@@ -22,6 +22,7 @@ class State:
     likes_since: int | None = None
     tagged_since: int | None = None
     conversations_since: int | None = None
+    comments_since: int | None = None
     last_original_at: int | None = None
     originals_today: int = 0
     day: str = ""
@@ -32,6 +33,9 @@ class State:
     # Failed attempts per unhandled item (notification / like), so a bad item is retried
     # a bounded number of times. Entries leave when the item is marked handled.
     attempts: dict[str, int] = field(default_factory=dict)
+    # Comment threads the bot already answered in: hashed (post, person) -> [first
+    # comment's reply id, when last used]. Reply ids are public; names are hashed.
+    thread_roots: dict[str, list] = field(default_factory=dict)
     secret: str = field(default="", repr=False, compare=False)
 
     def key(self, *parts: str) -> str:
@@ -108,6 +112,8 @@ class State:
         cutoff = now - max_age_days * 86400
         self.handled = {k: t for k, t in self.handled.items() if t >= cutoff}
         self.attempts = {k: n for k, n in self.attempts.items() if k not in self.handled}
+        self.thread_roots = {k: v for k, v in self.thread_roots.items()
+                             if isinstance(v, list) and len(v) == 2 and v[1] >= cutoff}
 
 
 def load_state(path: Path, secret: str) -> State:
@@ -121,6 +127,7 @@ def load_state(path: Path, secret: str) -> State:
         likes_since=data.get("likes_since"),
         tagged_since=data.get("tagged_since"),
         conversations_since=data.get("conversations_since"),
+        comments_since=data.get("comments_since"),
         last_original_at=data.get("last_original_at"),
         originals_today=int(data.get("originals_today", 0)),
         day=data.get("day", ""),
@@ -129,6 +136,7 @@ def load_state(path: Path, secret: str) -> State:
         claude_calls_today=int(data.get("claude_calls_today", 0)),
         attempts_per_blog_today=dict(data.get("attempts_per_blog_today", {})),
         attempts=dict(data.get("attempts", {})),
+        thread_roots=dict(data.get("thread_roots", {})),
         secret=secret,
     )
 
