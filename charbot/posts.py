@@ -26,9 +26,32 @@ class PostContext:
     # Marked as adult content by its tags, its words or Tumblr's own labels: never
     # sent to the model (see is_adult_post).
     adult: bool = False
+    # When each part of `text` was written, in the same order: (blog, Unix time), the
+    # time None when unknown and OLD_POST for an old post of unknown date.
+    timeline: tuple[tuple[str, int | None], ...] = ()
 
 
 _ID = re.compile(r"\d+$")
+
+# Post (and reply) ids carry their creation time: (milliseconds - ID_EPOCH_MS) << 20.
+# Ids from before that scheme (~2021 and earlier) are much smaller numbers.
+ID_EPOCH_MS = 1_000_000_000_000
+_FIRST_TIMED_ID = 10**15
+OLD_POST = 0
+
+
+def post_time(post_id) -> int | None:
+    """When a post was made, from its id: Unix seconds, OLD_POST for an old-style id,
+    None if there is no usable id."""
+    try:
+        n = int(post_id)
+    except (TypeError, ValueError):
+        return None
+    if n <= 0:
+        return None
+    if n < _FIRST_TIMED_ID:
+        return OLD_POST
+    return ((n >> 20) + ID_EPOCH_MS) // 1000
 
 # Adult-content tags, compared after lowercasing and dropping '#', spaces, '-' and '_'.
 _ADULT_TAGS = frozenset({
@@ -195,7 +218,8 @@ def ask_context(post: dict, asker: str | None) -> PostContext:
     images: list[str] = []
     text, media = _flatten([blocks[i] for i in indices] if indices else blocks, images)
     return replace(ctx, text=f"{asker or 'anonim'}: {text}", has_media=media,
-                   image_urls=tuple(images), adult=ctx.adult or is_adult_text(text))
+                   image_urls=tuple(images), adult=ctx.adult or is_adult_text(text),
+                   timeline=())
 
 
 def post_context_from_api(post: dict) -> PostContext:
@@ -207,15 +231,19 @@ def post_context_from_api(post: dict) -> PostContext:
     post_id = _str(post.get("id_string")) or ("" if raw_id is None else str(raw_id))
 
     lines: list[str] = []
+    timeline: list[tuple[str, int | None]] = []
     has_media = False
     images: list[str] = []
-    parts = [(_blog_name(t), t.get("content")) for t in _dicts(post.get("trail"))]
-    parts.append((name, post.get("content")))
-    for part_name, blocks in parts:
+    parts = [(_blog_name(t), t.get("content"), post_time(_trail_post_id(t)))
+             for t in _dicts(post.get("trail"))]
+    ts = post.get("timestamp")
+    parts.append((name, post.get("content"), ts if isinstance(ts, int) else post_time(post_id)))
+    for part_name, blocks, when in parts:
         text, media = _flatten(blocks, images)
         has_media = has_media or media
         if text:
             lines.append(f"{part_name}: {text}")
+            timeline.append((part_name, when))
     raw_tags = post.get("tags")
     tags = [t for t in raw_tags if isinstance(t, str)] if isinstance(raw_tags, list) else []
     text = "\n".join(lines)
@@ -229,4 +257,10 @@ def post_context_from_api(post: dict) -> PostContext:
         has_media=has_media,
         image_urls=tuple(images),
         adult=is_adult_post(post, text, tags),
+        timeline=tuple(timeline),
     )
+
+
+def _trail_post_id(item: dict):
+    post = item.get("post")
+    return post.get("id") if isinstance(post, dict) else None

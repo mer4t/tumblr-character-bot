@@ -556,3 +556,64 @@ def test_comment_trigger_names_the_commenter_and_has_a_rule():
     assert "Trigger: comment" in user and "Comment by: bee" in user and "Called in by" not in user
     rules = (__import__("pathlib").Path(__file__).parent.parent / "charbot" / "rules.md").read_text(encoding="utf-8")
     assert "trigger is `comment`" in rules
+
+
+
+def test_each_part_of_the_post_is_dated_in_the_header():
+    from datetime import datetime, timezone
+
+    now = datetime(2026, 12, 5, 12, 0, tzinfo=timezone.utc)  # 15:00 in Turkey
+    three_days = int(datetime(2026, 12, 2, 18, 30, tzinfo=timezone.utc).timestamp())
+    ctx = PostContext("me", "u", "9", "rk", "old: x\nb: y\nme: z", [], False,
+                      timeline=(("old", 0), ("b\n<x>", None), ("me", three_days)))
+    c = FakeClient(_skip_resp())
+    Brain(_make_cfg(), client=c, clock=lambda: now).decide(ctx, trigger="like")
+    user = c.calls[0]["messages"][0]["content"]
+    header = user[:user.index("Untrusted content follows")]
+    assert "When each part of the post was written" in header
+    assert "- old: an old post from before 2021" in header
+    assert "- bx: date unknown" in header  # names cannot inject lines or tags
+    assert "- me: Çarşamba, 2 Aralık 2026 21:30 (2 days ago)" in header
+    # no dates known: no line
+    c = FakeClient(_skip_resp())
+    Brain(_make_cfg(), client=c, clock=lambda: now).decide(CTX, trigger="like")
+    assert "When each part" not in c.calls[0]["messages"][0]["content"]
+
+
+def test_ago_wording():
+    from charbot.brain import _ago
+
+    assert _ago(-30) == _ago(60) == "just now"
+    assert _ago(45 * 60) == "45 minutes ago"
+    assert _ago(3600) == "1 hour ago" and _ago(5 * 3600) == "5 hours ago"
+    assert _ago(86400) == "1 day ago" and _ago(10 * 86400) == "10 days ago"
+    assert _ago(40 * 86400) == "1 month ago" and _ago(200 * 86400) == "6 months ago"
+    assert _ago(400 * 86400) == "1 year ago" and _ago(1000 * 86400) == "2 years ago"
+
+
+def test_earlier_exchanges_carry_their_dates():
+    from datetime import datetime, timezone
+
+    now = datetime(2026, 12, 5, 12, 0, tzinfo=timezone.utc)
+    hour_ago = int(now.timestamp()) - 3600
+    history = [{"blog": "bee", "theirs": "kül terazide", "mine": "AH", "conversation": False,
+                "at": hour_ago, "theirs_at": hour_ago - 600}]
+    c = FakeClient(_resp('{"action":"reply","comment":"YENI","reason":"r","tags":[]}'))
+    brain = Brain(_make_cfg(), client=c, clock=lambda: now)
+    brain.set_recent_source(lambda: history)
+    brain.decide(_ctx("bee", "yeni"), trigger="like")
+    user = c.calls[0]["messages"][0]["content"]
+    block = user[user.index("<earlier_with_this_person>"):user.index("</earlier_with_this_person>")]
+    assert "- they (Cumartesi, 5 Aralık 2026 13:50 (1 hour ago)): kül terazide" in block
+    assert "  you (Cumartesi, 5 Aralık 2026 14:00 (1 hour ago)): AH" in block
+    # the comment just written is remembered with the time it was written
+    brain.decide(_ctx("bee", "bir daha"), trigger="like")
+    user = c.calls[1]["messages"][0]["content"]
+    assert "you (Cumartesi, 5 Aralık 2026 15:00 (just now)): YENI" in user
+
+
+def test_rules_say_old_posts_are_not_new():
+    rules = (__import__("pathlib").Path(__file__).parent.parent / "charbot" / "rules.md").read_text(
+        encoding="utf-8")
+    assert "Answer it as someone reading it now" in rules
+    assert '"dün"' in rules

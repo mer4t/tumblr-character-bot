@@ -179,3 +179,41 @@ def test_ask_text_is_checked_too():
     assert ask_context(ask, "bee").adult
     ask["content"][0]["text"] = "kek tarifi verir misin"
     assert not ask_context(ask, "bee").adult
+
+
+LIVE_ID = "835072324762058752"  # a real id; created at Unix second 1796387028
+
+
+def test_post_time_reads_creation_time_from_ids():
+    from charbot.posts import OLD_POST, post_time
+
+    assert post_time(LIVE_ID) == post_time(int(LIVE_ID)) == 1796387028
+    assert post_time("185432771200") == OLD_POST  # an old-style id: date unknown
+    for bad in (None, "", "abc", 0, -5, [1]):
+        assert post_time(bad) is None
+
+
+def test_timeline_dates_each_part_from_trail_ids_and_timestamp():
+    post = {"id_string": "900", "blog_name": "me", "timestamp": 1800000000,
+            "content": [{"type": "text", "text": "benim"}],
+            "trail": [
+                {"blog": {"name": "a"}, "post": {"id": LIVE_ID},
+                 "content": [{"type": "text", "text": "ilk"}]},
+                {"blog": {"name": "b"}, "content": [{"type": "text", "text": "ikinci"}]},
+                {"blog": {"name": "c"}, "post": {"id": "1"}, "content": []},  # no text: no line
+                {"blog": {"name": "d"}, "post": {"id": "185432771200"},
+                 "content": [{"type": "text", "text": "eski"}]},
+            ]}
+    ctx = post_context_from_api(post)
+    assert ctx.timeline == (("a", 1796387028), ("b", None), ("d", 0), ("me", 1800000000))
+    # without a timestamp the post's own id dates it
+    post.update(timestamp=None, id_string=LIVE_ID)
+    assert post_context_from_api(post).timeline[-1] == ("me", 1796387028)
+
+
+def test_ask_has_no_timeline():
+    from charbot.posts import ask_context
+
+    post = {"blog_name": "own", "id_string": LIVE_ID, "timestamp": 5,
+            "content": [{"type": "text", "text": "soru?"}]}
+    assert ask_context(post, "bee").timeline == ()

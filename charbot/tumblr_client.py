@@ -7,7 +7,7 @@ import requests
 from requests_oauthlib import OAuth1Session
 
 from charbot.config import Config
-from charbot.posts import PostContext
+from charbot.posts import PostContext, post_time
 
 BASE_URL = "https://api.tumblr.com/v2"
 USER_AGENT = "tumblr-character-bot/1.0"
@@ -125,8 +125,10 @@ class TumblrClient:
 
     def recent_exchanges(self, limit: int = 80, since: int | None = None) -> list[dict]:
         """The bot's latest comments with whom they answered, newest first:
-        {"blog", "theirs", "mine", "conversation"}. "theirs" is what that blog wrote in
-        the post the bot reblogged; "conversation" is true when it was a reply to the bot."""
+        {"blog", "theirs", "mine", "conversation", "at", "theirs_at"}. "theirs" is what
+        that blog wrote in the post the bot reblogged; "conversation" is true when it was
+        a reply to the bot; "at" is when the bot answered and "theirs_at" when they wrote
+        (Unix seconds; None when unknown, OLD_POST for an old post)."""
         found = []
         for post in self._own_posts(limit, since=since):
             trail = post.get("trail") if isinstance(post.get("trail"), list) else []
@@ -141,6 +143,9 @@ class TumblrClient:
                 "theirs": _text(trail[-1].get("content")),
                 "mine": mine,
                 "conversation": self._blog in earlier,
+                "at": post.get("timestamp") if isinstance(post.get("timestamp"), int) else None,
+                "theirs_at": post_time((trail[-1].get("post") or {}).get("id")
+                                       if isinstance(trail[-1].get("post"), dict) else None),
             })
         return found
 
