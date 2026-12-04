@@ -460,8 +460,10 @@ def _process_comment(tumblr, brain, state, cfg, now, c: Comment, stats) -> bool:
             raise StopRun from e
         stats.errors += 1
         # Tumblr refused it (4xx): nothing was posted, so try again in a later run, up
-        # to MAX_ATTEMPTS times. Anything else might have been posted: never repeat it.
-        return not (400 <= e.status < 500)
+        # to MAX_ATTEMPTS times; except 403, which means the bot may not comment on this
+        # post at all (seen live: the original poster's settings). Anything else might
+        # have been posted: never repeat it.
+        return e.status == 403 or not (400 <= e.status < 500)
     state.mark_handled(free[0], now)
     stats.published += 1
     return True

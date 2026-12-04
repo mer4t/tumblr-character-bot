@@ -1236,6 +1236,11 @@ def test_comment_skip_sensitive_and_errors():
     assert handle_comments(t, FakeBrain(), s, cfg(), NOW).seen == 1
     assert handle_comments(t, FakeBrain(), s, cfg(), NOW).seen == 1
     assert handle_comments(t, FakeBrain(), s, cfg(), NOW).seen == 0  # given up after 3
+    # forbidden on this post: not tried again
+    s = comstate()
+    t = CommentTumblr([comment_notif()], reply_exc=TumblrError(403))
+    assert handle_comments(t, FakeBrain(), s, cfg(), NOW).refused == [403]
+    assert handle_comments(t, FakeBrain(), s, cfg(), NOW).seen == 0
     # a server error might have posted it: never repeated
     s = comstate()
     t = CommentTumblr([comment_notif()], reply_exc=TumblrError(500))
