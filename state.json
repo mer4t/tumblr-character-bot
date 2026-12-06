@@ -1,24 +1,10 @@
 {
   "attempts": {},
-  "attempts_per_blog_today": {
-    "2002eeaaaeebcf0b": 2,
-    "55b1ffd03c14c816": 2,
-    "57feda0c2c035638": 11,
-    "5a6c6cd64d9ab54a": 2,
-    "5b54aebedc3653f6": 1,
-    "7732527035ead0e1": 1,
-    "843e3b6e90c562af": 1,
-    "a528b77aead1afe3": 1,
-    "c9964aded1b7243a": 1,
-    "cea17fe1023f2b24": 1,
-    "d0054620855a4c49": 2,
-    "edd598aca0d4bb75": 2,
-    "f1addf4d79a83417": 1
-  },
-  "claude_calls_today": 63,
+  "attempts_per_blog_today": {},
+  "claude_calls_today": 0,
   "comments_since": 1796387871,
   "conversations_since": 1796299629,
-  "day": "2026-12-05",
+  "day": "2026-12-06",
   "handled": {
     "0086a50ccc2dc581": 1796496943,
     "00d94f198ecace43": 1796469649,
@@ -654,22 +640,9 @@
   },
   "likes_since": 1796502906,
   "notifications_since": 1796274752,
-  "originals_today": 2,
-  "per_blog_today": {
-    "2002eeaaaeebcf0b": 2,
-    "55b1ffd03c14c816": 2,
-    "57feda0c2c035638": 10,
-    "5a6c6cd64d9ab54a": 2,
-    "5b54aebedc3653f6": 1,
-    "7732527035ead0e1": 1,
-    "843e3b6e90c562af": 1,
-    "a528b77aead1afe3": 1,
-    "cea17fe1023f2b24": 1,
-    "d0054620855a4c49": 2,
-    "edd598aca0d4bb75": 2,
-    "f1addf4d79a83417": 1
-  },
-  "published_today": 59,
+  "originals_today": 0,
+  "per_blog_today": {},
+  "published_today": 0,
   "tagged_since": 1796299040,
   "thread_roots": {
     "2640667d2aab7176": [
