@@ -89,6 +89,24 @@ def _reblog_tags(fixed: tuple[str, ...], suggested: tuple[str, ...]) -> tuple[st
     return tuple(tags[:MAX_REBLOG_TAGS])
 
 
+# Tumblr's limit for a comment (reply note).
+MAX_REPLY_LEN = 475
+
+
+def clip_reply(text: str, limit: int = MAX_REPLY_LEN) -> str:
+    """One line of at most `limit` characters, cut after a whole sentence when it
+    must be cut (else after a whole word)."""
+    text = " ".join(text.split())
+    if len(text) <= limit:
+        return text
+    head = text[:limit]
+    cut = max(head.rfind(mark) for mark in (". ", "! ", "? ", "… "))
+    if cut > limit // 2:
+        return head[:cut + 1]
+    space = head.rfind(" ")
+    return head[:space] if space > 0 else head
+
+
 def _post_url(ctx: PostContext) -> str:
     return f"https://www.tumblr.com/{ctx.blog_name}/{ctx.post_id}"
 
@@ -195,6 +213,15 @@ def act(
         stats.skipped += 1
         state.mark_handled(post_key, now)
         return True
+
+    if trigger == "like" and not ctx.can_reblog:
+        # Its author turned reblogs off: the comment goes under the post instead.
+        text = clip_reply(decision.comment)
+        if decision.action != "reply":
+            note = f"yorum yazılmadı ({decision.reason}): {_post_url(ctx)}\n\n{text}"
+            return _submit(lambda: tumblr.create_draft_note(note), outcome="drafted", **submit)
+        return _submit(lambda: tumblr.reply(ctx.blog_name, ctx.post_id, ctx.reblog_key, text),
+                       outcome="published", charge=True, **submit)
 
     content = build_comment_content(decision.comment, mention)
     publish = decision.action == "reply" and trigger != "link"

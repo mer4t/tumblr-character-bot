@@ -1463,3 +1463,65 @@ def test_reply_with_follow_up_days_schedules_one_check_in_per_person():
     handle_mentions(t, EventBrain(), s, cfg(), NOW)
     assert len(t.reblogs) == 2
     assert s.pending == [{"kind": "followup", "post": "1", "due": NOW + 3 * 86400}]
+
+
+def test_liked_post_with_reblogs_off_is_answered_as_a_comment():
+    from charbot.brain import Decision
+
+    class NoReblogTumblr(FakeTumblr):
+        def __init__(self, **kw):
+            super().__init__(**kw)
+            self.replies = []
+
+        def get_post(self, blog, post_id):
+            post = make_post(blog, post_id)
+            if post_id == "700":
+                post["can_reblog"] = False
+                post["interactability_reblog"] = "noone"
+            return post
+
+        def reply(self, blog, post_id, key, text, **kw):
+            self.replies.append((blog, post_id, key, text))
+            return "r1"
+
+    class LongBrain(FakeBrain):
+        def decide(self, ctx, **kwargs):
+            self.calls.append((ctx, kwargs))
+            return Decision("reply", "Çok güzel olmuş.\n\n" + "a" * 470, "r")
+
+    likes = [{"blog_name": b, "id_string": str(700 + i), "liked_timestamp": SINCE + 10 + i}
+             for i, b in enumerate(["bee", "ant"])]
+    s, t = mstate(), NoReblogTumblr(likes=likes)
+    stats = handle_likes(t, LongBrain(), s, cfg(), NOW)
+    assert t.replies == [("bee", "700", "rk", "Çok güzel olmuş.")]
+    assert [r[0].post_id for r in t.reblogs] == ["701"]
+    assert stats.published == 2 and s.published_today == 2
+
+
+def test_reblogs_off_sensitive_like_becomes_a_draft_note():
+    from charbot.brain import Decision
+
+    class NoReblogTumblr(FakeTumblr):
+        def get_post(self, blog, post_id):
+            return make_post(blog, post_id) | {"can_reblog": False}
+
+        def reply(self, *a, **kw):
+            raise AssertionError("must not comment")
+
+    class SensitiveBrain(FakeBrain):
+        def decide(self, ctx, **kwargs):
+            return Decision("sensitive", "geçmiş olsun", "illness")
+
+    s = mstate()
+    t = NoReblogTumblr(likes=[{"blog_name": "bee", "id_string": "9", "liked_timestamp": SINCE + 10}])
+    stats = handle_likes(t, SensitiveBrain(), s, cfg(), NOW)
+    assert stats.drafted == 1 and t.reblogs == []
+    assert "illness" in t.notes[0] and "geçmiş olsun" in t.notes[0]
+
+
+def test_clip_reply_cuts_after_a_whole_sentence():
+    from charbot.actions import clip_reply
+    assert clip_reply("kısa\n\nmetin") == "kısa metin"
+    long = "Bir cümle burada bitti. " + "kelime " * 80
+    assert clip_reply(long, 40) == "Bir cümle burada bitti."
+    assert clip_reply("kelime " * 30, 20) == "kelime kelime"

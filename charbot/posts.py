@@ -29,6 +29,8 @@ class PostContext:
     # When each part of `text` was written, in the same order: (blog, Unix time), the
     # time None when unknown and OLD_POST for an old post of unknown date.
     timeline: tuple[tuple[str, int | None], ...] = ()
+    # False when its author turned reblogs off: it can only be commented on.
+    can_reblog: bool = True
 
 
 _ID = re.compile(r"\d+$")
@@ -258,6 +260,8 @@ def post_context_from_api(post: dict) -> PostContext:
         image_urls=tuple(images),
         adult=is_adult_post(post, text, tags),
         timeline=tuple(timeline),
+        can_reblog=post.get("can_reblog") is not False
+        and post.get("interactability_reblog") != "noone",
     )
 
 

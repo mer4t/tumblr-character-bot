@@ -217,3 +217,11 @@ def test_ask_has_no_timeline():
     post = {"blog_name": "own", "id_string": LIVE_ID, "timestamp": 5,
             "content": [{"type": "text", "text": "soru?"}]}
     assert ask_context(post, "bee").timeline == ()
+
+
+def test_post_context_knows_when_reblogs_are_off():
+    base = {"id_string": "1", "blog_name": "b", "content": [{"type": "text", "text": "x"}]}
+    assert post_context_from_api(base).can_reblog
+    assert not post_context_from_api(base | {"can_reblog": False}).can_reblog
+    assert not post_context_from_api(base | {"interactability_reblog": "noone"}).can_reblog
+    assert post_context_from_api(base | {"interactability_reblog": "everyone"}).can_reblog
