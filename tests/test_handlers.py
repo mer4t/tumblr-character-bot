@@ -1345,7 +1345,7 @@ def test_mention_in_a_comment_is_answered_once():
 
 
 def test_one_persons_burst_is_spaced_and_capped_per_hour(pacing):
-    from charbot.handlers import PERSON_GAP, handle_conversations
+    from charbot.handlers import PERSON_GAP, PERSON_HOURLY_MAX, handle_conversations
 
     s = cstate()
     burst = [reb(i, root=str(900 + i), ts=NOW - 60 + i) for i in range(1, 9)]
@@ -1357,14 +1357,14 @@ def test_one_persons_burst_is_spaced_and_capped_per_hour(pacing):
     assert [r[0].blog_name for r in t.reblogs] == ["lnefha", "bee"]
     run(NOW + 60)
     assert len(t.reblogs) == 2  # still within the gap: the rest wait
-    for k in range(1, 6):
+    for k in range(1, PERSON_HOURLY_MAX + 2):
         run(NOW + k * PERSON_GAP)
-    # 10 minutes apart, at most 5 in any hour
+    # PERSON_GAP apart, at most PERSON_HOURLY_MAX in any hour
     assert [r[0].post_id for r in t.reblogs if r[0].blog_name == "lnefha"] == [
-        "701", "702", "703", "704", "705"]
+        str(701 + i) for i in range(PERSON_HOURLY_MAX)]
     stats = run(NOW + 60 * 60)
     # the rest waited more than an hour: dropped, not answered late
-    assert stats.skipped == 3 and stats.published == 0
+    assert stats.skipped == 8 - PERSON_HOURLY_MAX and stats.published == 0
     assert run(NOW + 2 * 60 * 60).seen == 0
 
 

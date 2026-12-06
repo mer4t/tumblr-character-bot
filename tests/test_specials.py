@@ -179,7 +179,7 @@ def test_follow_up_asks_the_person_and_respects_pacing(pacing):
     s.add_pending("followup", "900", at(TUE, 9))
     b = SBrain()
     s.person_replied("bee", at(TUE, 11))
-    handle_specials(t, b, s, scfg(), at(TUE, 11, 5))
+    handle_specials(t, b, s, scfg(), at(TUE, 11, 2))
     assert t.reblogs == [] and s.pending  # answered moments ago: wait
     handle_specials(t, b, s, scfg(), at(TUE, 12))
     assert b.calls[-1][1]["trigger"] == "follow_up" and b.calls[-1][1]["tagger"] == "bee"

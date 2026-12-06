@@ -80,8 +80,8 @@ def is_quiet_hour(now: int) -> bool:
 # PERSON_HOURLY_MAX in an hour. Held-back items wait for a later run; one older than
 # PERSON_STALE is dropped if that person got answers in the last hour, so a burst does
 # not get answered hours later.
-PERSON_GAP = 10 * 60
-PERSON_HOURLY_MAX = 5
+PERSON_GAP = 4 * 60
+PERSON_HOURLY_MAX = 6
 PERSON_STALE = 60 * 60
 
 
