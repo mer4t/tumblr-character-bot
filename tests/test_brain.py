@@ -653,3 +653,55 @@ def test_question_closing_habit_is_noticed_and_flagged():
     rules = (__import__("pathlib").Path(__file__).parent.parent / "charbot" / "rules.md").read_text(
         encoding="utf-8")
     assert "Do not close comments by asking who did it" in rules
+
+
+def test_habit_lines_name_each_habit_once_it_is_common():
+    from charbot.brain import habit_lines
+
+    assert habit_lines(["ay güzel olmuş", "valla öyle"]) == []
+    orders = ["kalk bi yüzünü yıka", "hadi yat uyu artık", "iyi olmuş"]
+    assert any("what to do with their day" in l for l in habit_lines(orders))
+    address = ["sağ ol kuzum", "yavrum öyle", "canım benim", "güzelim haklısın", "tamam"]
+    assert any("term of address" in l for l in habit_lines(address))
+    openers = ["ay ne güzel", "Ay tövbe", "ay valla", "bak sen"]
+    assert any('began with "ay"' in l for l in habit_lines(openers))
+    # only the latest six count
+    assert habit_lines(["x", "y", "z", "w", "v", "u", "kalk", "kalk", "kalk"]) == []
+
+
+def test_habit_lines_reach_the_prompt():
+    c = FakeClient(_skip_resp())
+    brain = Brain(_make_cfg(), client=c)
+    brain.set_recent_source(lambda: ["ay kalk hadi", "ay git yat", "ay olur"])
+    brain.decide(CTX, trigger="like")
+    user = c.calls[0]["messages"][0]["content"]
+    assert "what to do with their day" in user and 'began with "ay"' in user
+
+
+def test_original_post_gets_a_rotating_topic_and_no_retelling():
+    from datetime import datetime, timedelta, timezone
+
+    from charbot.brain import ORIGINAL_TOPICS, original_topic
+
+    base = datetime(2026, 12, 6, 7, 0, tzinfo=timezone.utc)
+    morning, afternoon = original_topic(base), original_topic(base + timedelta(hours=6))
+    assert morning != afternoon and morning in ORIGINAL_TOPICS
+    next_day = original_topic(base + timedelta(days=1))
+    assert next_day != morning
+    c = FakeClient(_resp('{"action":"reply","comment":"c","reason":"r","tags":[]}'))
+    brain = Brain(_make_cfg(), client=c, clock=lambda: base)
+    brain.set_originals_source(lambda: ["dünkü post"])
+    brain.write_original()
+    user = c.calls[0]["messages"][0]["content"]
+    assert f"Topic for this post: {morning}" in user
+    assert "do not retell any event" in user
+
+
+def test_rules_cover_matchmaking_moralising_criticism_and_real_world_claims():
+    c = FakeClient(_skip_resp())
+    _decide(c)
+    system = c.calls[0]["system"]
+    for phrase in ("Matchmaking jokes", "lecture or moralise", "criticises you or your account",
+                   "Never claim to have done something in the real world",
+                   "Do not tell people what to do with their own day"):
+        assert phrase in system

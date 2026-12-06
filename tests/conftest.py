@@ -18,3 +18,12 @@ def pacing(monkeypatch):
     """Per-person pacing with its real values."""
     monkeypatch.setattr(handlers, "PERSON_GAP", REAL_PACING[0])
     monkeypatch.setattr(handlers, "PERSON_HOURLY_MAX", REAL_PACING[1])
+
+
+@pytest.fixture(autouse=True)
+def _awake(monkeypatch):
+    """Runs are tested as daytime runs, whatever the clock says; night hours have their
+    own tests."""
+    import charbot.__main__ as cli
+
+    monkeypatch.setattr(cli, "is_quiet_hour", lambda now: False)

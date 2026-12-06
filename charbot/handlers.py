@@ -20,7 +20,14 @@ from .actions import (
 from .brain import TR_TZ, LLMError, LLMUnavailable
 from .config import Config
 from .npf import Mention
-from .posts import PostRef, ask_context, is_adult_text, parse_post_url, post_context_from_api
+from .posts import (
+    OLD_POST,
+    PostRef,
+    ask_context,
+    is_adult_text,
+    parse_post_url,
+    post_context_from_api,
+)
 from .state import State
 from .tumblr_client import TumblrError
 
@@ -56,6 +63,16 @@ MAX_ATTEMPTS = 3
 # Must match State.prune's default max_age_days: handled keys older than this are
 # forgotten, so older notifications must be ignored or they could be answered twice.
 HANDLED_WINDOW_DAYS = 30
+# Night hours in Turkey (start inclusive, end exclusive) when the character sleeps: no
+# answers, likes or posts; what arrives meanwhile is answered from the morning on.
+QUIET_START_HOUR = 1
+QUIET_END_HOUR = 8
+
+
+def is_quiet_hour(now: int) -> bool:
+    hour = datetime.fromtimestamp(now, TR_TZ).hour
+    return QUIET_START_HOUR <= hour < QUIET_END_HOUR
+
 # Pacing per person for things others start (mentions, tags, conversation replies,
 # comments): at least PERSON_GAP between two answers to the same person and at most
 # PERSON_HOURLY_MAX in an hour. Held-back items wait for a later run; one older than
@@ -163,7 +180,7 @@ def handle_mentions(tumblr, brain, state: State, cfg: Config, now: int) -> RunSt
         state.notifications_since = now
         return stats
     try:
-        notifications = tumblr.notifications(MENTION_TYPES)
+        notifications = tumblr.notifications(MENTION_TYPES, since=state.notifications_since)
     except TumblrError:
         stats.errors += 1
         return stats
@@ -324,7 +341,7 @@ def handle_conversations(tumblr, brain, state: State, cfg: Config, now: int) -> 
         state.conversations_since = now
         return stats
     try:
-        notifications = tumblr.notifications(CONVERSATION_TYPES)
+        notifications = tumblr.notifications(CONVERSATION_TYPES, since=state.conversations_since)
     except TumblrError:
         stats.errors += 1
         return stats
@@ -400,7 +417,7 @@ def handle_comments(tumblr, brain, state: State, cfg: Config, now: int) -> RunSt
         state.comments_since = now
         return stats
     try:
-        notifications = tumblr.notifications(COMMENT_TYPES)
+        notifications = tumblr.notifications(COMMENT_TYPES, since=state.comments_since)
     except TumblrError:
         stats.errors += 1
         return stats
@@ -796,6 +813,16 @@ def handle_likes(tumblr, brain, state: State, cfg: Config, now: int) -> RunStats
     return stats
 
 
+# A liked post whose newest part is older than this is not answered: a comment on a
+# years-old post reads oddly, and its author has usually moved on.
+MAX_LIKED_POST_AGE = 365 * 86400
+
+
+def _too_old(ctx, now: int) -> bool:
+    newest = ctx.timeline[-1][1] if ctx.timeline else None
+    return newest is not None and (newest == OLD_POST or now - newest > MAX_LIKED_POST_AGE)
+
+
 def _process_like(tumblr, brain, state, cfg, now, ref, like_key, stats) -> bool | None:
     """True if the like is done, False if left for retry, None if the run must stop."""
     if ref is None:
@@ -803,6 +830,8 @@ def _process_like(tumblr, brain, state, cfg, now, ref, like_key, stats) -> bool 
         return True
     try:
         ctx = _context(tumblr, ref)
+        if _too_old(ctx, now):
+            raise _Skip
         handled = act(
             tumblr=tumblr,
             brain=brain,

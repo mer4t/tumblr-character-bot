@@ -32,6 +32,7 @@ def make_post(blog="someone", post_id="1"):
     return {
         "id_string": post_id,
         "blog_name": blog,
+        "timestamp": SINCE - 100,
         "tumblelog_uuid": "t:u",
         "reblog_key": "rk",
         "tags": [],
@@ -52,7 +53,7 @@ class FakeTumblr:
         self.notes = []
         self.get_post_calls = []
 
-    def notifications(self, types):
+    def notifications(self, types, since=None):
         if self.list_exc:
             raise self.list_exc
         return self._notifications
@@ -1324,7 +1325,7 @@ def test_mention_in_a_comment_is_answered_once():
                    formatting=[{"type": "mention", "start": 0, "end": 8}])
     s = State(secret="s", comments_since=SINCE, notifications_since=SINCE)
     t = CommentTumblr([reply, mention])
-    t.notifications = lambda types: [n for n in (reply, mention) if n["type"] in types]
+    t.notifications = lambda types, since=None: [n for n in (reply, mention) if n["type"] in types]
     assert COMMENT_TYPES == ["reply"]
     assert handle_comments(t, FakeBrain(), s, cfg(), NOW).published == 1
     stats = handle_mentions(t, FakeBrain(), s, cfg(), NOW)
@@ -1394,3 +1395,46 @@ def test_comments_from_one_person_are_spaced(pacing):
     assert t.tries == 1
     handle_comments(t, FakeBrain(), s, cfg(), NOW + PERSON_GAP)
     assert t.tries == 2
+
+
+def test_liked_post_older_than_a_year_is_skipped_not_answered():
+    from charbot.handlers import MAX_LIKED_POST_AGE
+
+    class OldTumblr(FakeTumblr):
+        def get_post(self, blog, post_id):
+            post = make_post(blog, post_id)
+            post["timestamp"] = NOW - MAX_LIKED_POST_AGE - 1 if post_id == "600" else NOW - 5
+            return post
+
+    likes = [{"blog_name": b, "id_string": str(600 + i), "liked_timestamp": SINCE + 10 + i}
+             for i, b in enumerate(["bee", "ant"])]
+    s, t = mstate(), OldTumblr(likes=likes)
+    b = FakeBrain()
+    stats = handle_likes(t, b, s, cfg(), NOW)
+    assert [r[0].post_id for r in t.reblogs] == ["601"] and len(b.calls) == 1
+    assert stats.skipped == 1 and s.likes_since == SINCE + 11
+
+
+def test_quiet_hours_are_night_in_turkey():
+    from datetime import datetime, timezone
+
+    from charbot.handlers import is_quiet_hour
+
+    at = lambda h, m=0: int(datetime(2026, 12, 6, h, m, tzinfo=timezone.utc).timestamp())
+    # Turkey is UTC+3: 01:00-07:59 local is 22:00-04:59 UTC
+    assert not is_quiet_hour(at(21, 59)) and is_quiet_hour(at(22, 0))
+    assert is_quiet_hour(at(4, 59)) and not is_quiet_hour(at(5, 0))
+
+
+def test_notifications_are_read_back_to_the_cursor():
+    from charbot.handlers import handle_conversations
+
+    seen_since = []
+
+    class T(FakeTumblr):
+        def notifications(self, types, since=None):
+            seen_since.append(since)
+            return self._notifications
+
+    handle_conversations(T(notifications=[reb(1)]), FakeBrain(), cstate(), cfg(), NOW)
+    assert seen_since == [SINCE]

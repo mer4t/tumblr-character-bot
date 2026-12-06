@@ -174,7 +174,7 @@ def test_unexpected_exception_exit_1_no_message(env, monkeypatch, capsys):
 
 def test_explore_writes_json(env, monkeypatch, tmp_path):
     class C:
-        def notifications(self, types):
+        def notifications(self, types, since=None):
             return [{"type": "x"}]
 
         def likes(self, after):
@@ -247,3 +247,13 @@ def test_missing_provider_key_is_config_error(env, monkeypatch, capsys, provider
     assert "config error" in err and needed in err
     assert "other-key-value" not in err
     assert calls == []
+
+
+def test_run_at_night_does_nothing_but_still_reports_and_saves(env, monkeypatch, capsys):
+    calls = fake_handlers(monkeypatch)
+    monkeypatch.setattr(cli, "is_quiet_hour", lambda now: True)
+    assert cli.main(["run"]) == 0
+    assert calls == []
+    out = capsys.readouterr().out
+    assert "mentions: seen=0" in out and "original: seen=0" in out
+    assert (env / "state.json").exists()

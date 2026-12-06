@@ -308,3 +308,27 @@ def test_reply_body_and_reply_notes(client):
         {"type": "reply", "blog_name": "a", "timestamp": 1.5}, {"type": "like", "blog_name": "b"}]}))
     assert client.reply_notes("ownblog", "5") == [{"type": "reply", "blog_name": "a", "timestamp": 1.5}]
     assert "mode=replies" in responses.calls[-1].request.url
+
+
+@responses.activate
+def test_notifications_page_back_until_since(client):
+    url = f"{BASE}/blog/ownblog/notifications"
+    responses.add(responses.GET, url, json=ok({"notifications": [{"id": 3, "timestamp": 300},
+                                                                  {"id": 2, "timestamp": 200}]}))
+    responses.add(responses.GET, url, json=ok({"notifications": [{"id": 1, "timestamp": 100}]}))
+    out = client.notifications(["reblog"], since=150)
+    assert [n["id"] for n in out] == [3, 2, 1]
+    assert "before=200" in responses.calls[1].request.url
+    # without `since`, one page as before
+    responses.calls.reset()
+    client.notifications(["reblog"])
+    assert len(responses.calls) == 1
+
+
+@responses.activate
+def test_notifications_paging_stops_at_max_pages(client):
+    url = f"{BASE}/blog/ownblog/notifications"
+    for i in range(10):
+        responses.add(responses.GET, url, json=ok({"notifications": [{"id": i, "timestamp": 1000 - i}]}))
+    client.notifications(["reblog"], since=1, max_pages=3)
+    assert len(responses.calls) == 3

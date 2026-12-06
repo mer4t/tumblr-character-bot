@@ -38,6 +38,10 @@ def _list(resp: Any, field: str) -> list:
     return list(value) if isinstance(value, list) else []
 
 
+# Most notification pages read in one call (Tumblr sends about 40 per page).
+NOTIFICATION_PAGES = 4
+
+
 class TumblrClient:
     def __init__(self, cfg: Config, session: requests.Session | None = None):
         self._blog = cfg.blog_name
@@ -78,12 +82,24 @@ class TumblrClient:
             raise TumblrError(status, subcode)
         return data.get("response")
 
-    def notifications(self, types: list[str]) -> list[dict]:
+    def notifications(self, types: list[str], since: int | None = None,
+                      max_pages: int = NOTIFICATION_PAGES) -> list[dict]:
+        """Newest first. With `since`, older pages are read (up to max_pages) until one
+        reaches back past that Unix time, so a busy stretch is not cut off at one page."""
         # Tumblr rejects OAuth1-signed "types[]" with 401; indexed keys work.
         params = {f"types[{i}]": t for i, t in enumerate(types)}
         params["rollups"] = "false"
-        resp = self._request("GET", f"/blog/{self._blog}/notifications", params=params)
-        return _list(resp, "notifications")
+        found: list = []
+        for _ in range(max(max_pages, 1)):
+            resp = self._request("GET", f"/blog/{self._blog}/notifications", params=params)
+            page = _list(resp, "notifications")
+            found += page
+            stamps = [n["timestamp"] for n in page
+                      if isinstance(n, dict) and isinstance(n.get("timestamp"), int)]
+            if since is None or not stamps or min(stamps) <= since:
+                break
+            params = {**params, "before": min(stamps)}
+        return found
 
     def likes(self, after: int | None) -> list[dict]:
         params = {"after": after} if after is not None else None

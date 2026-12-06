@@ -21,6 +21,7 @@ from .handlers import (
     handle_mentions,
     handle_original,
     handle_tagged,
+    is_quiet_hour,
 )
 from .state import load_state, save_state
 from .tumblr_client import TumblrClient
@@ -57,7 +58,8 @@ def _run(args) -> int:
         else:
             # Each step runs only if the one before did not stop (daily limit, LLM
             # unavailable); every line is still printed so the output shape is stable.
-            stopped = False
+            # At night nothing runs: every step is reported as idle and waits for morning.
+            stopped = is_quiet_hour(now)
             for label, handler in (
                 ("mentions", handle_mentions),
                 ("tagged", handle_tagged),
