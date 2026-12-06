@@ -652,12 +652,14 @@
   "likes_since": 1796573242,
   "notifications_since": 1796274752,
   "originals_today": 2,
+  "pending": [],
   "per_blog_today": {
     "b2a7967051de0cd2": 3,
     "edd598aca0d4bb75": 1
   },
   "person_replies": {},
   "published_today": 13,
+  "series": {},
   "tagged_since": 1796299040,
   "thread_roots": {
     "2640667d2aab7176": [
