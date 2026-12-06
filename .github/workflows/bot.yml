@@ -45,10 +45,11 @@ jobs:
           DAILY_LIMIT: ${{ vars.DAILY_LIMIT }}
           PER_BLOG_LIMIT: ${{ vars.PER_BLOG_LIMIT }}
           LIKES_PER_RUN: ${{ vars.LIKES_PER_RUN }}
-          REBLOG_TAGS: ${{ vars.REBLOG_TAGS }}
-          ORIGINAL_TAGS: ${{ vars.ORIGINAL_TAGS }}
-          ASK_TAGS: ${{ vars.ASK_TAGS }}
-          TRIGGER_TAG: ${{ vars.TRIGGER_TAG }}
+          REBLOG_TAGS: ${{ secrets.REBLOG_TAGS }}
+          SPECIAL_TAGS: ${{ secrets.SPECIAL_TAGS }}
+          ORIGINAL_TAGS: ${{ secrets.ORIGINAL_TAGS }}
+          ASK_TAGS: ${{ secrets.ASK_TAGS }}
+          TRIGGER_TAG: ${{ secrets.TRIGGER_TAG }}
           ORIGINAL_POSTS_PER_DAY: ${{ vars.ORIGINAL_POSTS_PER_DAY }}
       - name: Commit state
         if: ${{ !cancelled() }}

@@ -14,13 +14,16 @@ def at(day, hour, minute=0, month=12):
 
 MON, TUE, WED, FRI, SAT, SUN = 7, 8, 9, 11, 12, 13  # December 2026
 
+SPECIAL = {"poll": ("site meclisi", "anket"), "episode": ("site dizisi",),
+           "riddle": ("bilmece",), "awards": ("site ödülleri", "yılbaşı")}
+
 POLL_TEXT = "Komşu yine kısır getirmiş.\n? Ne yapayım?\n* sustur\n* ye\n* bana da getirsin"
 
 
 def scfg():
     return Config(blog_name="ownblog", consumer_key="k", consumer_secret="s",
                   oauth_token="t", oauth_secret="o", persona="p",
-                  original_tags=("sig",), daily_limit=30)
+                  original_tags=("sig",), daily_limit=30, special_tags=SPECIAL)
 
 
 class SBrain:
@@ -28,9 +31,11 @@ class SBrain:
         self.texts = texts or {}
         self.exc = exc
         self.calls = []
+        self.names = []
 
-    def write_special(self, kind, context=None):
+    def write_special(self, kind, context=None, name=None):
         self.calls.append((kind, context))
+        self.names.append(name)
         if self.exc:
             raise self.exc
         return Decision("reply", self.texts.get(kind, f"{kind} metni"), "r")
@@ -82,7 +87,7 @@ class STumblr:
                 "followers": 42}
 
     def own_posts_since(self, since, limit=300):
-        return [own_post("1", "çay mı kahve", tags=["mahalle meclisi"]) | {"note_count": 9},
+        return [own_post("1", "çay mı kahve", tags=["site meclisi"]) | {"note_count": 9},
                 own_post("2", "yorum", trail=[{"blog": {"name": "x"}}]) | {"note_count": 2}]
 
     def create_draft_note(self, text):
@@ -111,7 +116,8 @@ def test_monday_poll_then_result_next_day():
     kind, blocks, tags = t.created[0]
     assert kind == "blocks" and blocks[-1]["type"] == "poll" and len(blocks[-1]["answers"]) == 3
     assert blocks[-1]["settings"]["expire_after"] == 24 * 3600
-    assert "mahalle meclisi" in tags and stats.published == 1
+    assert tags[-2:] == ("site meclisi", "anket") and stats.published == 1
+    assert b.names[0] == "Site Meclisi"
     assert s.pending == [{"kind": "poll_result", "post": "500", "due": at(MON, 13) + 24 * 3600 + 600}]
     assert handle_specials(t, b, s, scfg(), at(MON, 14)).seen == 0  # once a week
     t.posts["500"] = own_post("500", "Komşu", poll=poll())
@@ -193,6 +199,8 @@ def test_weekly_report_is_a_private_draft_once_on_sunday_night():
 
 def test_report_categories():
     assert category({"layout": [{"type": "ask"}]}, "own") == "soru cevabı"
+    assert category({"tags": ["Site Dizisi"]}, "own", SPECIAL) == "dizi"
+    assert category({"tags": ["site dizisi"]}, "own") == "kendi gönderisi"
     assert category({}, "own") == "kendi gönderisi"
     assert category({"trail": [{"blog": {"name": "Own"}}]}, "own") == "konuşma"
     assert category({"trail": [{"blog": {"name": "x"}}]}, "own") == "yorum"

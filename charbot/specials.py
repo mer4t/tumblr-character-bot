@@ -1,10 +1,10 @@
 """Special posts on a weekly calendar, and scheduled work on the bot's own posts.
 
-Weekly, Turkey time: Monday a "Mahalle Meclisi" poll, with a post on its result the
-next day; Wednesday an episode of the "Mahalle Dizisi" story, ending in a poll that the
-next episode follows; Friday a riddle, revealed the next day; Sunday night a private
-report on the week's notes, saved as a draft. Late December: the "Mahalle Ödülleri"
-call, and on the 31st an award for everyone who commented. Pending work also holds
+Weekly, Turkey time: Monday a poll, with a post on its result the next day; Wednesday
+an episode of a running story, ending in a poll that the next episode follows; Friday
+a riddle, revealed the next day; Sunday night a private report on the week's notes,
+saved as a draft. Late December: a call for year-end awards, and on the 31st an award
+for everyone who commented. Each series' tags and name come from cfg.special_tags. Pending work also holds
 follow-ups that ask someone how their exam, interview or trip went.
 
 Logs carry counts only; state keeps only the bot's own post ids.
@@ -35,15 +35,20 @@ EPISODE_POLL_OPEN = 6 * 24 * 3600
 REVEAL_AFTER = 24 * 3600
 MAX_AWARDEES = 12
 
-TAGS = {
-    "poll": ("mahalle meclisi", "anket"),
-    "poll_result": ("mahalle meclisi",),
-    "episode": ("mahalle dizisi",),
-    "riddle": ("bilmece",),
-    "riddle_reveal": ("bilmece",),
-    "awards_call": ("mahalle ödülleri", "yılbaşı"),
-    "awards": ("mahalle ödülleri", "yılbaşı"),
-}
+# The series each kind of post belongs to (its tags: cfg.special_tags[series]).
+SERIES = {"poll": "poll", "poll_result": "poll", "episode": "episode",
+          "riddle": "riddle", "riddle_reveal": "riddle",
+          "awards_call": "awards", "awards": "awards"}
+# Series whose first tag is given to the model as the series' name.
+NAMED_SERIES = ("poll", "episode", "awards")
+# How the weekly report labels each series' posts.
+REPORT_LABELS = {"poll": "anket", "episode": "dizi", "riddle": "bilmece", "awards": "ödüller"}
+
+
+def series_name(tag: str) -> str:
+    """A tag as a title: each word capitalised, Turkish dotted i included."""
+    return " ".join(("İ" + w[1:]) if w[:1] == "i" else w[:1].upper() + w[1:]
+                    for w in tag.split())
 
 
 class _Stop(Exception):
@@ -112,7 +117,7 @@ class _Run:
     def write(self, kind: str, context: str | None = None):
         self.state.record_claude_call(None)
         try:
-            decision = self.brain.write_special(kind, context)
+            decision = self.brain.write_special(kind, context, self.name(kind))
         except LLMUnavailable as e:
             self.state.refund_claude_call(None)
             self.stats.errors += 1
@@ -141,9 +146,16 @@ class _Run:
         self.stats.published += 1
         return post_id or ""
 
+    def series_tags(self, kind: str) -> tuple[str, ...]:
+        return self.cfg.special_tags.get(SERIES.get(kind, ""), ())
+
+    def name(self, kind: str) -> str | None:
+        tags = self.series_tags(kind)
+        return series_name(tags[0]) if tags and SERIES.get(kind) in NAMED_SERIES else None
+
     def tags(self, kind: str, suggested=()) -> tuple[str, ...]:
         return _reblog_tags(self.cfg.original_tags or self.cfg.reblog_tags,
-                            (*TAGS.get(kind, ()), *suggested))
+                            (*self.series_tags(kind), *suggested))
 
     def own_post(self, post_id: str) -> dict | None:
         try:
@@ -324,7 +336,8 @@ class _Run:
         except TumblrError:
             self.stats.errors += 1
             return
-        text = weekly_report(posts, self.cfg.blog_name, self._followers())
+        text = weekly_report(posts, self.cfg.blog_name, self._followers(),
+                             self.cfg.special_tags)
         try:
             self.tumblr.create_draft_note(text)
             self.stats.drafted += 1
@@ -339,11 +352,11 @@ class _Run:
         return followers if isinstance(followers, int) else None
 
 
-def category(post: dict, own: str) -> str:
+def category(post: dict, own: str, special_tags=None) -> str:
     tags = {t.lower() for t in post.get("tags") or [] if isinstance(t, str)}
-    for tag, label in (("mahalle meclisi", "anket"), ("mahalle dizisi", "dizi"),
-                       ("bilmece", "bilmece"), ("mahalle ödülleri", "ödüller")):
-        if tag in tags:
+    for series, label in REPORT_LABELS.items():
+        first = (special_tags or {}).get(series, ())[:1]
+        if first and first[0].lower() in tags:
             return label
     if any(isinstance(i, dict) and i.get("type") == "ask" for i in post.get("layout") or []):
         return "soru cevabı"
@@ -355,12 +368,13 @@ def category(post: dict, own: str) -> str:
     return "yorum"
 
 
-def weekly_report(posts: list[dict], own: str, followers: int | None) -> str:
+def weekly_report(posts: list[dict], own: str, followers: int | None,
+                  special_tags=None) -> str:
     """A plain-text summary of the week's posts and their notes, for the owner."""
     rows = []
     for p in posts:
         notes = p.get("note_count") if isinstance(p.get("note_count"), int) else 0
-        rows.append((category(p, own), notes, _texts(p.get("content")).replace("\n", " ")))
+        rows.append((category(p, own, special_tags), notes, _texts(p.get("content")).replace("\n", " ")))
     total = sum(n for _, n, _ in rows)
     lines = [f"Haftalık rapor (son 7 gün): {len(rows)} gönderi, toplam {total} not."]
     if followers is not None:

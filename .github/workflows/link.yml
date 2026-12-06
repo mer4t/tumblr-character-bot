@@ -47,7 +47,8 @@ jobs:
           MODEL: ${{ vars.MODEL }}
           DAILY_LIMIT: ${{ vars.DAILY_LIMIT }}
           PER_BLOG_LIMIT: ${{ vars.PER_BLOG_LIMIT }}
-          REBLOG_TAGS: ${{ vars.REBLOG_TAGS }}
+          REBLOG_TAGS: ${{ secrets.REBLOG_TAGS }}
+          SPECIAL_TAGS: ${{ secrets.SPECIAL_TAGS }}
       - name: Commit state
         if: ${{ !cancelled() }}
         run: |

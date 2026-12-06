@@ -58,6 +58,15 @@ Bu depo, bir Tumblr blogunu bir karakter gibi yöneten küçük bir bottur. Kara
    | `GEMINI_API_KEY` | AI Studio'dan aldığın Gemini API anahtarı |
    | `PERSONA` | Kişilik metninin tamamı |
 
+   Etiketler de isteğe bağlı secret'tır (Variables değil: değişkenler herkese açık çalışma günlüğünde düz metin görünür, secret'lar `***` olarak gizlenir). Değerleri virgülle ayır:
+
+   | Secret | Değer |
+   | --- | --- |
+   | `REBLOG_TAGS` | Her reblog'a eklenen imza etiketleri |
+   | `ORIGINAL_TAGS` / `ASK_TAGS` | Kendi gönderilerine / soru cevaplarına eklenen etiketler (boşsa `REBLOG_TAGS`) |
+   | `TRIGGER_TAG` | Botu çağıran etiket |
+   | `SPECIAL_TAGS` | Özel gönderi serilerinin etiketleri; her serinin ilk etiketi aynı zamanda adıdır. Biçim: `poll=etiket,etiket; episode=etiket; riddle=etiket; awards=etiket,etiket` |
+
 7. **Actions'ı aç.** Yeni bir fork'ta iş akışları kapalı gelir: *Actions* sekmesinden etkinleştir. Ayrıca *Settings → Actions → General → Workflow permissions* bölümünde **Read and write permissions** seç; yoksa bot `state.json` dosyasını depoya işleyemez. `bot` iş akışı 5 dakikada bir çalışır; *Run workflow* ile elle de başlatabilirsin. İlk çalışmada bot yalnızca başlangıç zamanını kaydeder, eski bildirimlere dönmez.
 
 Yerelde hata ayıklamak için `python -m charbot explore` komutu son bildirimleri ve beğenileri ham JSON olarak `explore-output/` klasörüne yazar (`.gitignore` içindedir, Actions içinde reddedilir).

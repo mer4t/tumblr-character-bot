@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import os
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 DEFAULT_PERSONA_FILE = "persona.example.md"
@@ -47,12 +47,16 @@ class Config:
     # replies trickle out instead of arriving in a burst.
     likes_per_run: int = 2
     # Tags added to every reblog (e.g. a signature tag), and a hashtag that calls the
-    # bot in like a mention does. Both come from repo variables, never from code.
+    # bot in like a mention does. Both come from repo secrets (masked in the public
+    # logs, unlike repo variables), never from code.
     reblog_tags: tuple[str, ...] = ()
     # Signature tags for the bot's own posts and for ask answers; empty = reblog_tags.
     original_tags: tuple[str, ...] = ()
     ask_tags: tuple[str, ...] = ()
     trigger_tag: str = ""
+    # Tags per special-post series (poll, episode, riddle, awards); a series' first
+    # tag is also its name. From the SPECIAL_TAGS secret, never from code.
+    special_tags: dict[str, tuple[str, ...]] = field(default_factory=dict)
     # Own (non-reblog) posts per day; 0 turns them off.
     original_posts_per_day: int = 0
     state_path: Path = Path("state.json")
@@ -89,6 +93,24 @@ def _tags(raw: str | None) -> tuple[str, ...]:
         if tag and tag.lower() not in (t.lower() for t in tags):
             tags.append(tag)
     return tuple(tags)
+
+
+SPECIAL_KINDS = ("poll", "episode", "riddle", "awards")
+
+
+def _special_tags(raw: str | None) -> dict[str, tuple[str, ...]]:
+    """'poll=a,b; episode=c' -> {"poll": ("a", "b"), "episode": ("c",)}."""
+    found: dict[str, tuple[str, ...]] = {}
+    for part in (raw or "").split(";"):
+        kind, sep, tags = part.partition("=")
+        kind = kind.strip().lower()
+        if not sep or kind not in SPECIAL_KINDS:
+            if part.strip():
+                raise ConfigError("SPECIAL_TAGS must look like: poll=tag,tag; episode=tag")
+            continue
+        if parsed := _tags(tags):
+            found[kind] = parsed
+    return found
 
 
 def _persona(env: Mapping[str, str]) -> str:
@@ -141,6 +163,7 @@ def load_config(env: Mapping[str, str] | None = None) -> Config:
         original_tags=_tags(env.get("ORIGINAL_TAGS")),
         ask_tags=_tags(env.get("ASK_TAGS")),
         trigger_tag=clean_tag(env.get("TRIGGER_TAG") or "").lower(),
+        special_tags=_special_tags(env.get("SPECIAL_TAGS")),
         original_posts_per_day=_int(env, "ORIGINAL_POSTS_PER_DAY", Config.original_posts_per_day),
         state_path=Path(env.get("STATE_PATH") or Config.state_path),
     )

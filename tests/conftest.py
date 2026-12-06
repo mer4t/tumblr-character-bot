@@ -27,3 +27,13 @@ def _awake(monkeypatch):
     import charbot.__main__ as cli
 
     monkeypatch.setattr(cli, "is_quiet_hour", lambda now: False)
+
+
+@pytest.fixture(autouse=True)
+def _no_specials_in_cli_runs(monkeypatch):
+    """CLI runs use the real clock, so a run on Sunday night would start the weekly
+    report; special posts have their own tests (test_specials.py)."""
+    import charbot.__main__ as cli
+    from charbot.actions import RunStats
+
+    monkeypatch.setattr(cli, "handle_specials", lambda *a: RunStats())

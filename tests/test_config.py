@@ -151,3 +151,14 @@ def test_tag_and_pacing_settings():
                                       "ORIGINAL_TAGS", "ASK_TAGS")})
     assert plain.original_tags == () and plain.ask_tags == ()
     assert plain.reblog_tags == () and plain.trigger_tag == "" and plain.likes_per_run == 2
+
+
+def test_special_tags_from_env():
+    assert load_config(dict(REQUIRED)).special_tags == {}
+    cfg = load_config({**REQUIRED, "SPECIAL_TAGS": " poll=Site Meclisi, #anket ; episode=dizi;"
+                                                   " awards= ; riddle=bilmece"})
+    assert cfg.special_tags == {"poll": ("Site Meclisi", "anket"), "episode": ("dizi",),
+                                "riddle": ("bilmece",)}
+    with pytest.raises(ConfigError) as e:
+        load_config({**REQUIRED, "SPECIAL_TAGS": "gizli-deger"})
+    assert "gizli-deger" not in str(e.value)
