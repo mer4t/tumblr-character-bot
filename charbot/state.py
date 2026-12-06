@@ -39,6 +39,9 @@ class State:
     # When the bot last answered a liked post of each blog (hashed blog -> Unix time),
     # so several likes of one blog's posts are answered spaced out.
     like_blog_at: dict[str, int] = field(default_factory=dict)
+    # When the bot answered each person (hashed name -> Unix times within the last
+    # hour), so one person's burst of replies is answered spaced out.
+    person_replies: dict[str, list] = field(default_factory=dict)
     secret: str = field(default="", repr=False, compare=False)
 
     def key(self, *parts: str) -> str:
@@ -111,6 +114,15 @@ class State:
             else:
                 self.attempts_per_blog_today.pop(k, None)
 
+    def person_replied(self, who: str, now: int) -> None:
+        k = self.key("person", who.lower())
+        self.person_replies[k] = [*self.person_replies.get(k, []), now]
+
+    def person_reply_times(self, who: str, now: int) -> list[int]:
+        """When the bot answered this person in the last hour."""
+        times = self.person_replies.get(self.key("person", who.lower()), [])
+        return [t for t in times if isinstance(t, int) and now - 3600 < t <= now]
+
     def prune(self, now: int, max_age_days: int = 30) -> None:
         cutoff = now - max_age_days * 86400
         self.handled = {k: t for k, t in self.handled.items() if t >= cutoff}
@@ -119,6 +131,9 @@ class State:
                              if isinstance(v, list) and len(v) == 2 and v[1] >= cutoff}
         self.like_blog_at = {k: t for k, t in self.like_blog_at.items()
                              if isinstance(t, int) and t >= now - 86400}
+        recent = {k: [t for t in v if isinstance(t, int) and t > now - 3600]
+                  for k, v in self.person_replies.items() if isinstance(v, list)}
+        self.person_replies = {k: v for k, v in recent.items() if v}
 
 
 def load_state(path: Path, secret: str) -> State:
@@ -143,6 +158,7 @@ def load_state(path: Path, secret: str) -> State:
         attempts=dict(data.get("attempts", {})),
         thread_roots=dict(data.get("thread_roots", {})),
         like_blog_at=dict(data.get("like_blog_at", {})),
+        person_replies=dict(data.get("person_replies", {})),
         secret=secret,
     )
 

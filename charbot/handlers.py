@@ -56,6 +56,14 @@ MAX_ATTEMPTS = 3
 # Must match State.prune's default max_age_days: handled keys older than this are
 # forgotten, so older notifications must be ignored or they could be answered twice.
 HANDLED_WINDOW_DAYS = 30
+# Pacing per person for things others start (mentions, tags, conversation replies,
+# comments): at least PERSON_GAP between two answers to the same person and at most
+# PERSON_HOURLY_MAX in an hour. Held-back items wait for a later run; one older than
+# PERSON_STALE is dropped if that person got answers in the last hour, so a burst does
+# not get answered hours later.
+PERSON_GAP = 10 * 60
+PERSON_HOURLY_MAX = 5
+PERSON_STALE = 60 * 60
 
 
 @dataclass(frozen=True)
@@ -173,21 +181,39 @@ def handle_mentions(tumblr, brain, state: State, cfg: Config, now: int) -> RunSt
         if n["timestamp"] >= cutoff
     ]
     _drain(items, lambda n: _process_mention(tumblr, brain, state, cfg, now, n, stats),
-           state, now, stats)
+           state, now, stats, pace=_mention_pace)
     return stats
 
 
+def person_busy(state: State, who: str, now: int) -> bool:
+    """Whether this person was answered too recently or too often to answer again now."""
+    times = state.person_reply_times(who, now)
+    return len(times) >= PERSON_HOURLY_MAX or any(now - t < PERSON_GAP for t in times)
+
+
 def _drain(items, process, state: State, now: int, stats: RunStats,
-           drop_on_cap: bool = True) -> None:
+           drop_on_cap: bool = True, pace=None) -> None:
     """Shared loop for mention-like items: (key, item) pairs, oldest first.
     process returns True (handled), False (failed, retry) or None (leave for later).
     drop_on_cap: once our own daily cap is hit, drop the rest (mentions) instead of
-    leaving them for another day (asks)."""
+    leaving them for another day (asks).
+    pace: item -> (person, Unix time of the item), for per-person pacing."""
     own_cap = False
     for key, item in items:
         if state.is_handled(key):
             continue
+        who, at = pace(item) if pace else (None, now)
+        if who and now - at > PERSON_STALE and state.person_reply_times(who, now):
+            # Over an hour old while this person got other answers: it waited behind
+            # them too long, so let it go rather than answer it late.
+            stats.seen += 1
+            stats.skipped += 1
+            state.mark_handled(key, now)
+            continue
+        if who and person_busy(state, who, now):
+            continue  # answered this person recently: try again in a later run
         stats.seen += 1
+        before = stats.published
         if own_cap:
             # Our own cap is reached: mentions are dropped, never carried to the next day.
             stats.skipped += 1
@@ -208,12 +234,19 @@ def _drain(items, process, state: State, now: int, stats: RunStats,
         except Exception:  # noqa: BLE001 - one bad item must not end the run
             stats.errors += 1
             handled = False
+        if who and stats.published > before:
+            state.person_replied(who, now)
         if handled is None:
             continue
         if handled:
             state.mark_handled(key, now)
         else:
             _give_up_after_failure(state, key, now)
+
+
+def _mention_pace(n: dict) -> tuple[str | None, int]:
+    target = mention_target(n)
+    return (target.tagger if target else None), n["timestamp"]
 
 
 def _tagged_ref(post) -> tuple[PostRef, int] | None:
@@ -253,11 +286,11 @@ def handle_tagged(tumblr, brain, state: State, cfg: Config, now: int) -> RunStat
         elif got[1] >= cutoff:
             refs.append(got)
     items = [
-        (state.key("tagged", ref.blog, ref.post_id), MentionTarget(ref, ref.blog, None, False))
-        for ref, _ in sorted(refs, key=lambda r: r[1])
+        (state.key("tagged", ref.blog, ref.post_id), (MentionTarget(ref, ref.blog, None, False), ts))
+        for ref, ts in sorted(refs, key=lambda r: r[1])
     ]
-    _drain(items, lambda t: _process_target(tumblr, brain, state, cfg, now, t, stats),
-           state, now, stats)
+    _drain(items, lambda t: _process_target(tumblr, brain, state, cfg, now, t[0], stats),
+           state, now, stats, pace=lambda t: (t[0].tagger, t[1]))
     return stats
 
 
@@ -307,8 +340,8 @@ def handle_conversations(tumblr, brain, state: State, cfg: Config, now: int) -> 
             items.append((n["timestamp"], state.key("conv", str(n["id"])), found))
     items.sort(key=lambda i: i[0])
 
-    def process(found):
-        target, root = found
+    def process(item):
+        _, (target, root) = item
         slots = [state.key("thread", root, target.tagger.lower(), str(i))
                  for i in range(MAX_THREAD_REPLIES)]
         free = [k for k in slots if not state.is_handled(k)]
@@ -322,7 +355,8 @@ def handle_conversations(tumblr, brain, state: State, cfg: Config, now: int) -> 
             state.mark_handled(free[0], now)
         return handled
 
-    _drain([(key, found) for _, key, found in items], process, state, now, stats)
+    _drain([(key, (ts, found)) for ts, key, found in items], process, state, now, stats,
+           pace=lambda item: (item[1][0].tagger, item[0]))
     return stats
 
 
@@ -382,7 +416,8 @@ def handle_comments(tumblr, brain, state: State, cfg: Config, now: int) -> RunSt
             items.append((n["timestamp"], state.key("comment", str(n["id"])), found))
     items.sort(key=lambda i: i[0])
     _drain([(key, c) for _, key, c in items],
-           lambda c: _process_comment(tumblr, brain, state, cfg, now, c, stats), state, now, stats)
+           lambda c: _process_comment(tumblr, brain, state, cfg, now, c, stats), state, now, stats,
+           pace=lambda c: (c.author, c.timestamp))
     return stats
 
 

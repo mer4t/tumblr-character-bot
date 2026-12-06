@@ -1329,3 +1329,68 @@ def test_mention_in_a_comment_is_answered_once():
     assert handle_comments(t, FakeBrain(), s, cfg(), NOW).published == 1
     stats = handle_mentions(t, FakeBrain(), s, cfg(), NOW)
     assert stats.published == 0 and stats.skipped == 1 and len(t.replies) == 1 and not t.reblogs
+
+
+def test_one_persons_burst_is_spaced_and_capped_per_hour(pacing):
+    from charbot.handlers import PERSON_GAP, handle_conversations
+
+    s = cstate()
+    burst = [reb(i, root=str(900 + i), ts=NOW - 60 + i) for i in range(1, 9)]
+    other = reb(20, frm="bee", root="990", ts=NOW - 30)
+    t = FakeTumblr(notifications=[*burst, other])
+    run = lambda at: handle_conversations(t, FakeBrain(), s, cfg(per_blog_limit=50), at)
+    run(NOW)
+    # one answer to the busy person; someone else is not held up by them
+    assert [r[0].blog_name for r in t.reblogs] == ["lnefha", "bee"]
+    run(NOW + 60)
+    assert len(t.reblogs) == 2  # still within the gap: the rest wait
+    for k in range(1, 6):
+        run(NOW + k * PERSON_GAP)
+    # 10 minutes apart, at most 5 in any hour
+    assert [r[0].post_id for r in t.reblogs if r[0].blog_name == "lnefha"] == [
+        "701", "702", "703", "704", "705"]
+    stats = run(NOW + 60 * 60)
+    # the rest waited more than an hour: dropped, not answered late
+    assert stats.skipped == 3 and stats.published == 0
+    assert run(NOW + 2 * 60 * 60).seen == 0
+
+
+def test_old_item_from_a_quiet_person_is_still_answered(pacing):
+    s = State(secret="s", notifications_since=NOW - 4 * 60 * 60)
+    t = FakeTumblr(notifications=[notif(1, ts=NOW - 3 * 60 * 60)])
+    handle_mentions(t, FakeBrain(), s, cfg(), NOW)
+    assert len(t.reblogs) == 1  # e.g. after a pause in runs: no burst, nothing dropped
+
+
+def test_waiting_for_a_person_does_not_count_as_seen_or_failed(pacing):
+    s = mstate()
+    t = FakeTumblr(notifications=[notif(1, ts=NOW - 10), notif(2, ts=NOW - 5)])
+    handle_mentions(t, FakeBrain(), s, cfg(), NOW)
+    stats = handle_mentions(t, FakeBrain(), s, cfg(), NOW + 60)
+    assert len(t.reblogs) == 1 and stats.seen == 0 and s.attempts == {}
+
+
+def test_a_skip_does_not_make_the_person_wait(pacing):
+    from charbot.handlers import handle_conversations
+
+    class SkipFirst(FakeBrain):
+        def decide(self, ctx, **kwargs):
+            self.calls.append(ctx)
+            return Decision("skip", "", "r") if len(self.calls) == 1 else REPLY
+
+    s = cstate()
+    t = FakeTumblr(notifications=[reb(i, root=str(900 + i), ts=NOW - 10 + i) for i in (1, 2)])
+    handle_conversations(t, SkipFirst(), s, cfg(), NOW)
+    assert [r[0].post_id for r in t.reblogs] == ["702"]
+
+
+def test_comments_from_one_person_are_spaced(pacing):
+    from charbot.handlers import PERSON_GAP, handle_comments
+
+    s = comstate()
+    t = CommentTumblr([comment_notif(1, ts=NOW - 20), comment_notif(2, ts=NOW - 10)])
+    handle_comments(t, FakeBrain(), s, cfg(), NOW)
+    handle_comments(t, FakeBrain(), s, cfg(), NOW + 60)
+    assert t.tries == 1
+    handle_comments(t, FakeBrain(), s, cfg(), NOW + PERSON_GAP)
+    assert t.tries == 2

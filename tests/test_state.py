@@ -184,3 +184,18 @@ def test_like_blog_times_roundtrip_and_prune(tmp_path):
     assert loaded.like_blog_at == {"old": 1_000_000, "new": 1_080_000}
     loaded.prune(1_000_000 + 86400 + 1)
     assert loaded.like_blog_at == {"new": 1_080_000}
+
+
+def test_person_replies_round_trip_and_prune(tmp_path):
+    from charbot.state import load_state, save_state
+
+    s = State(secret="s")
+    s.person_replied("Bee", 1000)
+    s.person_replied("bee", 4000)
+    assert s.person_reply_times("BEE", 4000) == [1000, 4000]
+    assert s.person_reply_times("bee", 4700) == [4000]  # an hour on, the first is gone
+    s.prune(4700)
+    save_state(s, tmp_path / "st.json")
+    back = load_state(tmp_path / "st.json", "s")
+    assert back.person_reply_times("bee", 4700) == [4000]
+    assert "bee" not in (tmp_path / "st.json").read_text(encoding="utf-8").lower()
