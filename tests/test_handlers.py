@@ -1069,7 +1069,19 @@ def test_original_flags_roundup_on_sundays_and_invitations_on_some_days():
     handle_original(OrigTumblr(), b, s2, ocfg(), at(8, 10))  # Tuesday, first post
     handle_original(OrigTumblr(), b, s2, ocfg(), at(8, 17))
     assert b.flags == [(True, False, False), (False, True, False),
-                       (True, False, True), (False, False, False)]
+                       (True, False, "asks"), (False, False, False)]
+
+
+def test_invitation_kinds_by_day():
+    from datetime import datetime, timedelta, timezone
+
+    from charbot.handlers import invitation
+
+    tr = timezone(timedelta(hours=3))
+    assert invitation(datetime(2026, 12, 8, 10, tzinfo=tr)) == "asks"  # Tuesday
+    assert invitation(datetime(2026, 12, 12, 10, tzinfo=tr)) == "fal"  # Saturday
+    assert invitation(datetime(2026, 12, 15, 10, tzinfo=tr)) == "newyear"
+    assert invitation(datetime(2026, 12, 19, 10, tzinfo=tr)) == "newyear"
 
 
 class AdultTumblr(FakeTumblr):
@@ -1438,3 +1450,16 @@ def test_notifications_are_read_back_to_the_cursor():
 
     handle_conversations(T(notifications=[reb(1)]), FakeBrain(), cstate(), cfg(), NOW)
     assert seen_since == [SINCE]
+
+
+def test_reply_with_follow_up_days_schedules_one_check_in_per_person():
+    class EventBrain(FakeBrain):
+        def decide(self, ctx, **kwargs):
+            self.calls.append((ctx, kwargs))
+            return Decision("reply", "hayırlı olsun", "ok", (), 3)
+
+    s = mstate()
+    t = FakeTumblr(notifications=[notif(1), notif(2)])
+    handle_mentions(t, EventBrain(), s, cfg(), NOW)
+    assert len(t.reblogs) == 2
+    assert s.pending == [{"kind": "followup", "post": "1", "due": NOW + 3 * 86400}]

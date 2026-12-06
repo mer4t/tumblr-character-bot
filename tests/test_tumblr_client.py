@@ -332,3 +332,14 @@ def test_notifications_paging_stops_at_max_pages(client):
         responses.add(responses.GET, url, json=ok({"notifications": [{"id": i, "timestamp": 1000 - i}]}))
     client.notifications(["reblog"], since=1, max_pages=3)
     assert len(responses.calls) == 3
+
+
+@responses.activate
+def test_create_blocks_and_poll_results(client):
+    responses.add(responses.POST, f"{BASE}/blog/ownblog/posts", json=ok({"id": 77}))
+    assert client.create_blocks([{"type": "text", "text": "x"}], ("a", "b")) == "77"
+    body = json.loads(responses.calls[0].request.body)
+    assert body["state"] == "published" and body["tags"] == "a,b"
+    responses.add(responses.GET, f"{BASE}/polls/ownblog/77/P/results",
+                  json=ok({"results": {"A": 3, "B": "x"}, "timestamp": 1}))
+    assert client.poll_results("ownblog", "77", "P") == {"A": 3}

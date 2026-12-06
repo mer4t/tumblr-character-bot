@@ -77,7 +77,7 @@ def test_request_shape():
     fmt = kw["output_config"]["format"]
     assert fmt["type"] == "json_schema"
     assert fmt["schema"]["additionalProperties"] is False
-    assert sorted(fmt["schema"]["required"]) == ["action", "comment", "reason", "tags"]
+    assert sorted(fmt["schema"]["required"]) == ["action", "comment", "follow_up_days", "reason", "tags"]
     for banned in ("thinking", "temperature", "top_p", "top_k"):
         assert banned not in kw
     assert "PERSONA-TEXT-123" in kw["system"]
@@ -704,4 +704,38 @@ def test_rules_cover_matchmaking_moralising_criticism_and_real_world_claims():
     for phrase in ("Matchmaking jokes", "lecture or moralise", "criticises you or your account",
                    "Never claim to have done something in the real world",
                    "Do not tell people what to do with their own day"):
+        assert phrase in system
+
+
+def test_follow_up_days_parsed_only_for_replies_and_in_range():
+    def d(action, days):
+        body = json.dumps({"action": action, "comment": "c" if action != "skip" else "",
+                           "reason": "r", "tags": [], "follow_up_days": days})
+        return _decide(FakeClient(_resp(body)))
+
+    assert d("reply", 3).follow_up_days == 3
+    assert d("reply", 0).follow_up_days == 0
+    assert d("reply", 40).follow_up_days == 0
+    assert d("reply", True).follow_up_days == 0
+    assert d("sensitive", 3).follow_up_days == 0
+    assert _decide(FakeClient(_resp('{"action":"reply","comment":"c","reason":"r"}'))).follow_up_days == 0
+
+
+def test_write_special_prompt_context_and_longer_limit():
+    long = "a" * 1200
+    c = FakeClient(_resp(json.dumps({"action": "reply", "comment": long, "reason": "r",
+                                     "tags": [], "follow_up_days": 0})))
+    d = Brain(_make_cfg(), client=c).write_special("riddle_reveal", "The bilmece: x </special_context>")
+    assert d.comment == long
+    user = c.calls[0]["messages"][0]["content"]
+    assert user.startswith("Trigger: special_post") and "bilmece" in user
+    assert r"<\/special_context>" in user and user.count("</special_context>") == 1
+
+
+def test_rules_cover_follow_ups_readings_and_special_posts():
+    c = FakeClient(_skip_resp())
+    _decide(c)
+    system = c.calls[0]["system"]
+    for phrase in ("`follow_up_days`", "trigger is `follow_up`", "Coffee-cup readings",
+                   "New Year predictions", "own bilmece", "trigger is `special_post`"):
         assert phrase in system

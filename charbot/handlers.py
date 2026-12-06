@@ -55,6 +55,8 @@ MAX_THREAD_REPLIES = 3
 # invitations close the first own post on these weekdays (Tuesday, Saturday).
 ROUNDUP_WEEKDAY = 6
 INVITE_WEEKDAYS = (1, 5)
+# From this day of December the invitations ask for New Year predictions.
+NEW_YEAR_INVITES_FROM = 15
 # Own posts go out between these local (Turkey) hours.
 ORIGINAL_START_HOUR = 10
 ORIGINAL_END_HOUR = 23
@@ -644,6 +646,14 @@ def _process_ask(tumblr, brain, state, cfg, now, ask, stats) -> bool | None:
     return True
 
 
+def invitation(local: datetime) -> str:
+    """Which ask-box invitation an invite day carries: New Year predictions in late
+    December, coffee-cup readings on Saturdays, plain questions otherwise."""
+    if local.month == 12 and local.day >= NEW_YEAR_INVITES_FROM:
+        return "newyear"
+    return "fal" if local.weekday() == 5 else "asks"
+
+
 def handle_original(tumblr, brain, state: State, cfg: Config, now: int) -> RunStats:
     """Publish a post of the bot's own, ORIGINAL_POSTS_PER_DAY times a day, spread
     evenly over the local daytime window."""
@@ -665,12 +675,13 @@ def handle_original(tumblr, brain, state: State, cfg: Config, now: int) -> RunSt
     try:
         # The day's first own post marks a special day, if today is one; on Sundays the
         # last one looks back on the week; some days the first one invites questions.
-        weekday = datetime.fromtimestamp(now, TR_TZ).weekday()
+        local = datetime.fromtimestamp(now, TR_TZ)
+        weekday = local.weekday()
         first = state.originals_today == 0
         decision = brain.write_original(
             occasion=first,
             roundup=weekday == ROUNDUP_WEEKDAY and state.originals_today == per_day - 1,
-            invite_asks=first and weekday in INVITE_WEEKDAYS,
+            invite_asks=invitation(local) if first and weekday in INVITE_WEEKDAYS else False,
         )
     except LLMUnavailable:
         state.refund_claude_call(None)

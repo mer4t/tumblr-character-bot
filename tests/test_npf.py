@@ -49,3 +49,16 @@ def test_other_leading_mentions_kept():
 
 def test_leading_mention_kept_without_attached_mention():
     assert build_comment_content("@ali hi", None)[0]["text"] == "@ali hi"
+
+
+def test_poll_block_and_text_blocks_with_mentions():
+    from charbot.npf import Mention, poll_block, text_blocks
+
+    p = poll_block("soru?" * 30, ["a", "b", "c", "d", "e"], 3600)
+    assert p["type"] == "poll" and len(p["question"]) == 80 and len(p["answers"]) == 4
+    assert p["settings"]["expire_after"] == 3600 and p["client_id"] != p["answers"][0]["client_id"]
+    blocks = text_blocks("Bravo @Bee ve @ant!\n\n@zed yok", {"bee": Mention("bee", "t:b", "u")})
+    assert len(blocks) == 2
+    f = blocks[0]["formatting"]
+    assert len(f) == 1 and blocks[0]["text"][f[0]["start"]:f[0]["end"]] == "@Bee"
+    assert "formatting" not in blocks[1]

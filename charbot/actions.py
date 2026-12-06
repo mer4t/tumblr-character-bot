@@ -199,10 +199,29 @@ def act(
     content = build_comment_content(decision.comment, mention)
     publish = decision.action == "reply" and trigger != "link"
     tags = _reblog_tags(cfg.reblog_tags, decision.tags)
-    return _submit(
-        lambda: tumblr.reblog(ctx, content, "published" if publish else "draft", tags=tags),
-        outcome="published" if publish else "drafted",
-        charge=publish,
-        charge_blog=charge_blog,
-        **submit,
-    )
+    made: list[str] = []
+
+    def send():
+        made.append(tumblr.reblog(ctx, content, "published" if publish else "draft", tags=tags))
+
+    published_before = stats.published
+    done = _submit(send, outcome="published" if publish else "drafted", charge=publish,
+                   charge_blog=charge_blog, **submit)
+    if publish and stats.published > published_before and decision.follow_up_days and made:
+        _schedule_follow_up(state, tagger or ctx.blog_name, made[0],
+                            now + decision.follow_up_days * 86400, now)
+    return done
+
+
+# Check-ins asking how someone's upcoming event went: one per person a month (the
+# handled window), and only so many waiting at once.
+MAX_PENDING_FOLLOW_UPS = 15
+
+
+def _schedule_follow_up(state: State, person: str, own_post_id, due: int, now: int) -> None:
+    key = state.key("followup", person.lower())
+    waiting = sum(1 for p in state.pending if isinstance(p, dict) and p.get("kind") == "followup")
+    if not own_post_id or state.is_handled(key) or waiting >= MAX_PENDING_FOLLOW_UPS:
+        return
+    state.mark_handled(key, now)
+    state.add_pending("followup", str(own_post_id), due)

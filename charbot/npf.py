@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import re
+import uuid
 from dataclasses import dataclass
 
 
@@ -37,4 +38,39 @@ def build_comment_content(comment: str, mention: Mention | None) -> list[dict]:
                 "blog": {"uuid": mention.uuid, "name": mention.name, "url": mention.url},
             }
         ]
+    return blocks
+
+
+MAX_POLL_ANSWERS = 4
+MAX_POLL_TEXT = 80
+
+
+def poll_block(question: str, answers: list[str], expire_after: int) -> dict:
+    """An NPF poll that closes `expire_after` seconds after posting."""
+    return {
+        "type": "poll",
+        "client_id": str(uuid.uuid4()),
+        "question": question[:MAX_POLL_TEXT],
+        "answers": [{"client_id": str(uuid.uuid4()), "answer_text": a[:MAX_POLL_TEXT]}
+                    for a in answers[:MAX_POLL_ANSWERS]],
+        "settings": {"multiple_choice": False, "close_status": "closed-after",
+                     "expire_after": expire_after, "source": "tumblr"},
+    }
+
+
+def text_blocks(text: str, mentions: dict[str, Mention] | None = None) -> list[dict]:
+    """Paragraph blocks; each "@name" of a blog in `mentions` becomes a real mention."""
+    paragraphs = [p.strip() for p in re.split(r"\n\s*\n", text.strip()) if p.strip()] or [""]
+    blocks = []
+    for para in paragraphs:
+        block: dict = {"type": "text", "text": para}
+        spans = []
+        for m in re.finditer(r"@([A-Za-z0-9-]+)", para):
+            who = (mentions or {}).get(m.group(1).lower())
+            if who is not None:
+                spans.append({"start": m.start(), "end": m.end(), "type": "mention",
+                              "blog": {"uuid": who.uuid, "name": who.name, "url": who.url}})
+        if spans:
+            block["formatting"] = spans
+        blocks.append(block)
     return blocks

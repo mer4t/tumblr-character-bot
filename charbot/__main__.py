@@ -23,6 +23,7 @@ from .handlers import (
     handle_tagged,
     is_quiet_hour,
 )
+from .specials import handle_specials
 from .state import load_state, save_state
 from .tumblr_client import TumblrClient
 
@@ -68,6 +69,7 @@ def _run(args) -> int:
                 ("asks", handle_asks),
                 ("likes", handle_likes),
                 ("original", handle_original),
+                ("specials", handle_specials),
             ):
                 stats = RunStats() if stopped else handler(tumblr, brain, state, cfg, now)
                 stopped = stopped or stats.stopped

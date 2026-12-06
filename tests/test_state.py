@@ -199,3 +199,18 @@ def test_person_replies_round_trip_and_prune(tmp_path):
     back = load_state(tmp_path / "st.json", "s")
     assert back.person_reply_times("bee", 4700) == [4000]
     assert "bee" not in (tmp_path / "st.json").read_text(encoding="utf-8").lower()
+
+
+def test_pending_round_trip_due_and_prune(tmp_path):
+    s = State(secret="s")
+    s.add_pending("followup", 9, 100)
+    s.add_pending("poll_result", "8", 50)
+    s.series = {"post": "5", "n": 2}
+    assert [p["post"] for p in s.due_pending(100)] == ["8", "9"]
+    assert s.due_pending(60) == [{"kind": "poll_result", "post": "8", "due": 50}]
+    s.drop_pending({"kind": "poll_result", "post": "8", "due": 50})
+    save_state(s, tmp_path / "st.json")
+    back = load_state(tmp_path / "st.json", "s")
+    assert back.pending == [{"kind": "followup", "post": "9", "due": 100}] and back.series["n"] == 2
+    back.prune(100 + 8 * 86400)
+    assert back.pending == []

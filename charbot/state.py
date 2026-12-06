@@ -42,6 +42,11 @@ class State:
     # When the bot answered each person (hashed name -> Unix times within the last
     # hour), so one person's burst of replies is answered spaced out.
     person_replies: dict[str, list] = field(default_factory=dict)
+    # Scheduled work on the bot's own posts: {"kind", "post" (own post id), "due" (Unix
+    # time)}. Only the bot's own public post ids are kept: no names, no text.
+    pending: list[dict] = field(default_factory=list)
+    # The weekly story: the latest episode's own post id and its number.
+    series: dict = field(default_factory=dict)
     secret: str = field(default="", repr=False, compare=False)
 
     def key(self, *parts: str) -> str:
@@ -123,6 +128,17 @@ class State:
         times = self.person_replies.get(self.key("person", who.lower()), [])
         return [t for t in times if isinstance(t, int) and now - 3600 < t <= now]
 
+    def add_pending(self, kind: str, post_id: str, due: int) -> None:
+        self.pending.append({"kind": kind, "post": str(post_id), "due": int(due)})
+
+    def due_pending(self, now: int) -> list[dict]:
+        return sorted((p for p in self.pending if isinstance(p, dict)
+                       and isinstance(p.get("due"), int) and p["due"] <= now),
+                      key=lambda p: p["due"])
+
+    def drop_pending(self, item: dict) -> None:
+        self.pending = [p for p in self.pending if p is not item and p != item]
+
     def prune(self, now: int, max_age_days: int = 30) -> None:
         cutoff = now - max_age_days * 86400
         self.handled = {k: t for k, t in self.handled.items() if t >= cutoff}
@@ -134,6 +150,9 @@ class State:
         recent = {k: [t for t in v if isinstance(t, int) and t > now - 3600]
                   for k, v in self.person_replies.items() if isinstance(v, list)}
         self.person_replies = {k: v for k, v in recent.items() if v}
+        # Work overdue by more than a week is no longer worth doing.
+        self.pending = [p for p in self.pending if isinstance(p, dict)
+                        and isinstance(p.get("due"), int) and p["due"] > now - 7 * 86400]
 
 
 def load_state(path: Path, secret: str) -> State:
@@ -159,6 +178,8 @@ def load_state(path: Path, secret: str) -> State:
         thread_roots=dict(data.get("thread_roots", {})),
         like_blog_at=dict(data.get("like_blog_at", {})),
         person_replies=dict(data.get("person_replies", {})),
+        pending=list(data.get("pending", [])),
+        series=dict(data.get("series", {})),
         secret=secret,
     )
 

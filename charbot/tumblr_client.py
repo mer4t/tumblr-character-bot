@@ -130,6 +130,10 @@ class TumblrClient:
             if len(posts) < params["limit"]:
                 return
 
+    def own_posts_since(self, since: int, limit: int = 300) -> list[dict]:
+        """The bot's posts made since `since` (Unix time), newest first."""
+        return list(self._own_posts(limit, since=since))
+
     def _own_texts(self, limit: int, reblogs: bool, tag: str | None = None) -> list[str]:
         """Text of the bot's latest reblogs (or own posts), newest first; at most
         `limit` posts are read."""
@@ -179,6 +183,22 @@ class TumblrClient:
         if tags:
             body["tags"] = ",".join(tags)
         return self._create(body)
+
+    def create_blocks(self, blocks: list[dict], tags: tuple[str, ...] = (),
+                      state: str = "published") -> str:
+        """A post of the bot's own made of ready NPF blocks (text, poll...)."""
+        body: dict[str, Any] = {"content": blocks, "state": state}
+        if tags:
+            body["tags"] = ",".join(tags)
+        return self._create(body)
+
+    def poll_results(self, blog: str, post_id: str, poll_id: str) -> dict[str, int]:
+        """Votes per answer client_id of a poll in a published post."""
+        resp = self._request("GET", f"/polls/{blog}/{post_id}/{poll_id}/results")
+        results = resp.get("results") if isinstance(resp, dict) else None
+        if not isinstance(results, dict):
+            return {}
+        return {str(k): v for k, v in results.items() if isinstance(v, int)}
 
     def blog_info(self, blog: str) -> dict:
         resp = self._request("GET", f"/blog/{blog}/info")
