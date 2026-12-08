@@ -1,7 +1,7 @@
 {
   "attempts": {},
   "attempts_per_blog_today": {},
-  "claude_calls_today": 1,
+  "claude_calls_today": 2,
   "comments_since": 1796387871,
   "conversations_since": 1796299629,
   "day": "2026-12-08",
@@ -720,16 +720,10 @@
   "likes_since": 1796642954,
   "notifications_since": 1796274752,
   "originals_today": 1,
-  "pending": [
-    {
-      "due": 1796724673,
-      "kind": "poll_result",
-      "post": "835335162838532096"
-    }
-  ],
+  "pending": [],
   "per_blog_today": {},
   "person_replies": {},
-  "published_today": 1,
+  "published_today": 2,
   "series": {},
   "tagged_since": 1796299040,
   "thread_roots": {
