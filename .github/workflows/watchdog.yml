@@ -1,0 +1,34 @@
+name: watchdog
+
+# A bot run that never gets a runner stays "queued" and holds the bot's concurrency
+# group, so every later run is cancelled behind it. This cancels such stuck runs.
+# Runs waiting behind a running bot are "pending", not "queued", and are left alone;
+# a run that started but hangs is ended by the bot job's own timeout.
+
+on:
+  schedule:
+    - cron: "*/15 * * * *"
+  workflow_dispatch:
+
+permissions:
+  actions: write
+
+jobs:
+  unstick:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Cancel bot runs queued for more than 15 minutes
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          cutoff=$(date -u -d '15 minutes ago' +%Y-%m-%dT%H:%M:%SZ)
+          ids=$(gh run list --workflow bot.yml --status queued --limit 50 \
+                  --json databaseId,createdAt \
+                  --jq ".[] | select(.createdAt < \"$cutoff\") | .databaseId")
+          cancelled=0
+          for id in $ids; do
+            if gh run cancel "$id" >/dev/null; then cancelled=$((cancelled + 1)); fi
+          done
+          echo "stuck runs cancelled: $cancelled"
