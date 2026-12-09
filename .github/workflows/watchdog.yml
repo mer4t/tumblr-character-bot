@@ -28,7 +28,14 @@ jobs:
                   --json databaseId,createdAt \
                   --jq ".[] | select(.createdAt < \"$cutoff\") | .databaseId")
           cancelled=0
+          ghosts=0
           for id in $ids; do
-            if gh run cancel "$id" >/dev/null; then cancelled=$((cancelled + 1)); fi
+            # GitHub sometimes lists a run as queued that it already counts as
+            # completed; such a run cannot be cancelled and blocks nothing.
+            if gh run cancel "$id" >/dev/null 2>&1; then
+              cancelled=$((cancelled + 1))
+            else
+              ghosts=$((ghosts + 1))
+            fi
           done
-          echo "stuck runs cancelled: $cancelled"
+          echo "stuck runs cancelled: $cancelled, not cancellable: $ghosts"
