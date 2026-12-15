@@ -6,9 +6,19 @@ name: watchdog
 # a run that started but hangs is ended by the bot job's own timeout.
 
 on:
+  # Every new bot run (cron-job.org starts one every 5 minutes) wakes the watchdog,
+  # even when that run then waits behind a stuck one. GitHub's own schedule fires
+  # only a few times a day, so it is just a fallback.
+  workflow_run:
+    workflows: [bot]
+    types: [requested]
   schedule:
     - cron: "*/15 * * * *"
   workflow_dispatch:
+
+concurrency:
+  group: watchdog
+  cancel-in-progress: true
 
 permissions:
   actions: write
