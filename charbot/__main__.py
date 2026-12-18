@@ -9,7 +9,7 @@ from datetime import datetime, timezone
 
 from . import local_tools
 from .actions import RunStats
-from .brain import Brain
+from .brain import TR_TZ, Brain, LLMRateLimited, LLMRejected
 from .config import ConfigError, load_config
 from .handlers import (
     HANDLED_WINDOW_DAYS,
@@ -29,6 +29,46 @@ from .tumblr_client import TumblrClient
 
 # Most posts read back for the weekly roundup (only the past week's are used).
 WEEK_POSTS = 300
+# When the LLM has refused every call for this long, the owner gets a draft note, at most
+# once a local day: runs keep succeeding meanwhile, so nothing else would show it.
+LLM_ALERT_AFTER = 30 * 60
+
+
+def llm_alert_text(error: Exception, minutes: int) -> str:
+    if isinstance(error, LLMRateLimited):
+        why = "kota ya da aylık harcama limiti dolmuş görünüyor"
+        fix = "Harcama limitini aistudio.google.com/spend sayfasından kontrol et."
+    elif isinstance(error, LLMRejected):
+        why = "API anahtarı ya da model adı reddediliyor"
+        fix = "Anahtarı aistudio.google.com/apikey sayfasından, model adını ayarlardan kontrol et."
+    else:
+        why = "yapay zekâ servisi şu an hizmet vermiyor"
+        fix = "Genelde kendiliğinden düzelir; sürerse servis durumuna bak."
+    return (f"Bot uyarısı: yaklaşık {minutes} dakikadır yapay zekâ çağrıları başarısız, "
+            f"{why}. Bu sürede bot hiçbir şey yazamıyor; beğeniler ve bildirimler "
+            f"bekliyor, düzelince sırayla işlenir. {fix} (Bu not günde en fazla bir kez "
+            "gelir; okuyunca silebilirsin.)")
+
+
+def watch_llm(tumblr, brain, state, now: int) -> bool:
+    """Track whether the LLM provider is down; True if the owner was told just now."""
+    served, error = getattr(brain, "served", False), getattr(brain, "unavailable", None)
+    if served:
+        state.llm_down_since = None
+    if error is None or served:
+        return False  # working, or it answered earlier in this run: a passing hiccup
+    if not isinstance(state.llm_down_since, int):
+        state.llm_down_since = now
+    today = datetime.fromtimestamp(now, TR_TZ).strftime("%Y-%m-%d")
+    down = now - state.llm_down_since
+    if down < LLM_ALERT_AFTER or state.llm_alert_day == today:
+        return False
+    try:
+        tumblr.create_draft_note(llm_alert_text(error, down // 60))
+    except Exception:  # noqa: BLE001 - try again in a later run
+        return False
+    state.llm_alert_day = today
+    return True
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -74,6 +114,8 @@ def _run(args) -> int:
                 stats = RunStats() if stopped else handler(tumblr, brain, state, cfg, now)
                 stopped = stopped or stats.stopped
                 print(stats.summary(label))
+            if watch_llm(tumblr, brain, state, now):
+                print("llm alert: drafted=1")
     finally:
         # Save even when something went wrong midway; handlers mark items as they go.
         state.prune(now, max_age_days=HANDLED_WINDOW_DAYS)

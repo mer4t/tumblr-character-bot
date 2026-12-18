@@ -37,3 +37,24 @@ def _no_specials_in_cli_runs(monkeypatch):
     from charbot.actions import RunStats
 
     monkeypatch.setattr(cli, "handle_specials", lambda *a: RunStats())
+
+
+class _NoChance:
+    """random() always lands past every length hint."""
+
+    def random(self) -> float:
+        return 0.999
+
+
+@pytest.fixture(autouse=True)
+def _no_length_hints(monkeypatch):
+    """Prompts stay fixed: no random length hint unless a test asks for one."""
+    from charbot import brain
+
+    monkeypatch.setattr(brain, "new_rng", _NoChance)
+
+
+@pytest.fixture(autouse=True)
+def _no_original_jitter(monkeypatch):
+    """Own posts go out right at their slot unless a test turns the jitter on."""
+    monkeypatch.setattr(handlers, "ORIGINAL_JITTER", 0)

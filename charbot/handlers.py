@@ -1,6 +1,7 @@
 """Mention, like and link handlers. Pull work from Tumblr, call act(), move cursors."""
 from __future__ import annotations
 
+import hashlib
 import math
 import re
 from dataclasses import dataclass
@@ -15,6 +16,7 @@ from .actions import (
     StopRun,
     _reblog_tags,
     act,
+    clip_reply,
     is_own_blog,
 )
 from .brain import TR_TZ, LLMError, LLMUnavailable
@@ -60,6 +62,9 @@ NEW_YEAR_INVITES_FROM = 15
 # Own posts go out between these local (Turkey) hours.
 ORIGINAL_START_HOUR = 10
 ORIGINAL_END_HOUR = 23
+# Each own post waits up to this long past its slot (a different wait each day and each
+# post), so they do not go out at the same minute every day.
+ORIGINAL_JITTER = 25 * 60
 # Failed attempts on one notification or like before it is given up (marked handled).
 MAX_ATTEMPTS = 3
 # Must match State.prune's default max_age_days: handled keys older than this are
@@ -505,7 +510,7 @@ def _process_comment(tumblr, brain, state, cfg, now, c: Comment, stats) -> bool:
         return True
     state.record_publish(who)
     try:
-        _post_reply(tumblr, state, c, decision.comment[:MAX_REPLY_LEN], now)
+        _post_reply(tumblr, state, c, clip_reply(decision.comment, MAX_REPLY_LEN), now)
     except TumblrError as e:
         stats.refused.append(e.status)
         if 400 <= e.status < 500:
@@ -654,6 +659,14 @@ def invitation(local: datetime) -> str:
     return "fal" if local.weekday() == 5 else "asks"
 
 
+def original_delay(local: datetime, n: int) -> int:
+    """Seconds (0 to ORIGINAL_JITTER) the day's post number n waits past its slot."""
+    if ORIGINAL_JITTER <= 0:
+        return 0
+    digest = hashlib.sha256(f"{local:%Y-%m-%d}/{n}".encode()).digest()
+    return int.from_bytes(digest[:4], "big") % (ORIGINAL_JITTER + 1)
+
+
 def handle_original(tumblr, brain, state: State, cfg: Config, now: int) -> RunStats:
     """Publish a post of the bot's own, ORIGINAL_POSTS_PER_DAY times a day, spread
     evenly over the local daytime window."""
@@ -661,11 +674,15 @@ def handle_original(tumblr, brain, state: State, cfg: Config, now: int) -> RunSt
     per_day = cfg.original_posts_per_day
     if per_day <= 0 or state.originals_today >= per_day:
         return stats
-    hour = datetime.fromtimestamp(now, TR_TZ).hour
-    if not ORIGINAL_START_HOUR <= hour < ORIGINAL_END_HOUR:
+    local = datetime.fromtimestamp(now, TR_TZ)
+    if not ORIGINAL_START_HOUR <= local.hour < ORIGINAL_END_HOUR:
         return stats
-    gap = (ORIGINAL_END_HOUR - ORIGINAL_START_HOUR) * 3600 // per_day
-    if state.last_original_at is not None and now - state.last_original_at < gap:
+    delay = original_delay(local, state.originals_today)
+    start = local.replace(hour=ORIGINAL_START_HOUR, minute=0, second=0, microsecond=0)
+    if now < start.timestamp() + delay:
+        return stats
+    gap = (ORIGINAL_END_HOUR - ORIGINAL_START_HOUR) * 3600 // per_day - ORIGINAL_JITTER // 2
+    if state.last_original_at is not None and now - state.last_original_at < gap + delay:
         return stats
     if not (state.can_publish(cfg.daily_limit)
             and state.claude_budget_left(CLAUDE_BUDGET_FACTOR * cfg.daily_limit)):

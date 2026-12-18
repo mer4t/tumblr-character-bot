@@ -47,6 +47,10 @@ class State:
     pending: list[dict] = field(default_factory=list)
     # The weekly story: the latest episode's own post id and its number.
     series: dict = field(default_factory=dict)
+    # Since when the LLM provider has refused every call (Unix time; None when it works),
+    # and the local day the owner was last told about it.
+    llm_down_since: int | None = None
+    llm_alert_day: str = ""
     secret: str = field(default="", repr=False, compare=False)
 
     def key(self, *parts: str) -> str:
@@ -180,6 +184,8 @@ def load_state(path: Path, secret: str) -> State:
         person_replies=dict(data.get("person_replies", {})),
         pending=list(data.get("pending", [])),
         series=dict(data.get("series", {})),
+        llm_down_since=data.get("llm_down_since"),
+        llm_alert_day=data.get("llm_alert_day", ""),
         secret=secret,
     )
 

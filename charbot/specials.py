@@ -1,8 +1,8 @@
 """Special posts on a weekly calendar, and scheduled work on the bot's own posts.
 
-Weekly, Turkey time: Monday a poll, with a post on its result the next day; Wednesday
-an episode of a running story, ending in a poll that the next episode follows; Friday
-a riddle, revealed the next day; Sunday night a private report on the week's notes,
+Weekly, Turkey time: Monday a poll, with a post on its result the next day; every other
+Wednesday an episode of a running story, ending in a poll that the next episode follows;
+Tuesday and Friday a riddle, revealed the next day; Sunday night a private report on the week's notes,
 saved as a draft. Late December: a call for year-end awards, and on the 31st an award
 for everyone who commented. Each series' tags and name come from cfg.special_tags. Pending work also holds
 follow-ups that ask someone how their exam, interview or trip went.
@@ -21,8 +21,13 @@ from .posts import post_context_from_api
 from .state import State
 from .tumblr_client import TumblrError
 
-# (kind, weekday, earliest local hour); weekday 0 is Monday.
-WEEKLY = (("poll", 0, 13), ("episode", 2, 20), ("riddle", 4, 14))
+# (slot, kind, weekday, earliest local hour); weekday 0 is Monday. Each slot is tried
+# once a week; a kind may have several slots.
+WEEKLY = (("poll", "poll", 0, 13), ("riddle_tue", "riddle", 1, 14),
+          ("episode", "episode", 2, 20), ("riddle", "riddle", 4, 14))
+# Episodes are the least read special: one every other week. The Wednesday slot is
+# skipped while the previous episode is younger than this (a day short of two weeks).
+EPISODE_EVERY = 13 * 24 * 3600
 REPORT_WEEKDAY, REPORT_HOUR = 6, 22
 # Late December: (month, day, earliest hour) for the awards call and the awards.
 AWARDS_CALL = (12, 27, 12)
@@ -221,6 +226,10 @@ class _Run:
         context = [f"Episode number: {number}"]
         prev_id = series.get("post")
         prev = self.own_post(str(prev_id)) if prev_id else None
+        if prev is not None and isinstance(prev.get("timestamp"), int) \
+                and self.now - prev["timestamp"] < EPISODE_EVERY:
+            self.stats.skipped += 1  # last episode was this or last week
+            return
         if prev is not None:
             context.append("Previous episode:\n" + _texts(prev.get("content")))
             if result := self.results_text(prev, str(prev_id)):
@@ -425,8 +434,8 @@ def handle_specials(tumblr, brain, state: State, cfg: Config, now: int) -> RunSt
             if handler(item["post"]):
                 state.drop_pending(item)
             return stats
-        for kind, weekday, hour in WEEKLY:
-            key = _slot_key(state, kind, local)
+        for slot, kind, weekday, hour in WEEKLY:
+            key = _slot_key(state, slot, local)
             if local.weekday() == weekday and local.hour >= hour and not state.is_handled(key):
                 state.mark_handled(key, now)  # tried once a week, even if it fails
                 stats.seen += 1

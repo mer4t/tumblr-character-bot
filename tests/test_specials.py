@@ -136,7 +136,9 @@ def test_episodes_continue_from_the_previous_poll():
     assert s.series == {"post": "500", "n": 1}
     t.posts["500"] = own_post("500", "Bölüm 1: kapı çaldı...", poll=poll("Açayım mı?", ("aç", "açma")))
     t.votes = {"A0": 1, "A1": 5}
-    handle_specials(t, b, s, scfg(), at(WED + 7, 20))
+    assert handle_specials(t, b, s, scfg(), at(WED + 7, 20)).skipped == 1  # every other week
+    assert len(b.calls) == 1 and len(t.created) == 1
+    handle_specials(t, b, s, scfg(), at(WED + 14, 20))
     context = b.calls[1][1]
     assert "Episode number: 2" in context and "Bölüm 1" in context and "açma: 5 votes" in context
     assert s.series["n"] == 2
