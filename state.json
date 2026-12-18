@@ -1211,7 +1211,6 @@
   },
   "last_original_at": 1797609678,
   "like_blog_at": {
-    "070b550ea1ca38e7": 1797526565,
     "11b5d0aa9d3ed7a1": 1797575144,
     "12da85530145e259": 1797584476,
     "1d5185304bdd7322": 1797598253,
@@ -1257,9 +1256,7 @@
   },
   "person_replies": {},
   "published_today": 39,
-  "recent_publishes": [
-    1797609678
-  ],
+  "recent_publishes": [],
   "series": {
     "n": 2,
     "post": "836176978092654592"
