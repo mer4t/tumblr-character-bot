@@ -1,7 +1,9 @@
 {
   "attempts": {},
-  "attempts_per_blog_today": {},
-  "claude_calls_today": 7,
+  "attempts_per_blog_today": {
+    "48921843d834da98": 1
+  },
+  "claude_calls_today": 8,
   "comments_since": 1796387871,
   "conversations_since": 1796299629,
   "day": "2026-12-18",
@@ -371,6 +373,7 @@
     "5131ef0ba26931f9": 1796369739,
     "514312234aebe72d": 1797161138,
     "514cdfe7b994e4d2": 1796392868,
+    "51790dae01d3a21e": 1797580550,
     "517e9020bcdb4f91": 1796458243,
     "519ba74a9eb553b1": 1797505271,
     "519cfad9aebc33e1": 1797515158,
