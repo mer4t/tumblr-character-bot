@@ -1,6 +1,7 @@
 """Thin Tumblr API client. Prints nothing; errors carry only status codes."""
 from __future__ import annotations
 
+import time
 from typing import Any
 
 import requests
@@ -14,6 +15,11 @@ USER_AGENT = "tumblr-character-bot/1.0"
 TIMEOUT = 30
 # Tumblr returns at most this many posts per request.
 PAGE_SIZE = 20
+# The bot's own posts read back so it does not retell them: the last ORIGINALS_DAYS
+# days, scanning at most ORIGINALS_SCAN posts. Most of its posts are reblogs carrying
+# the same tags, so a single page would hold only one or two of its own.
+ORIGINALS_DAYS = 14
+ORIGINALS_SCAN = 200
 
 
 class TumblrError(Exception):
@@ -33,6 +39,21 @@ def _text(blocks: Any) -> str:
     ).strip()
 
 
+def _poll_text(blocks: Any) -> str:
+    """The polls of an NPF content list as "question: answer / answer" lines."""
+    if not isinstance(blocks, list):
+        return ""
+    lines = []
+    for b in blocks:
+        if not isinstance(b, dict) or b.get("type") != "poll":
+            continue
+        answers = [a.get("answer_text") for a in b.get("answers") or [] if isinstance(a, dict)]
+        answers = [a.strip() for a in answers if isinstance(a, str) and a.strip()]
+        question = b.get("question") if isinstance(b.get("question"), str) else ""
+        lines.append(f"{question.strip()}: {' / '.join(answers)}".strip(": "))
+    return " ".join(lines)
+
+
 def _list(resp: Any, field: str) -> list:
     value = resp.get(field) if isinstance(resp, dict) else None
     return list(value) if isinstance(value, list) else []
@@ -45,8 +66,6 @@ NOTIFICATION_PAGES = 4
 class TumblrClient:
     def __init__(self, cfg: Config, session: requests.Session | None = None):
         self._blog = cfg.blog_name
-        # The bot's own posts carry this signature tag, so they can be listed directly.
-        self._original_tag = cfg.original_tags[0] if cfg.original_tags else None
         self._session = session or OAuth1Session(
             cfg.consumer_key, cfg.consumer_secret, cfg.oauth_token, cfg.oauth_secret
         )
@@ -173,10 +192,35 @@ class TumblrClient:
         """Text the bot itself added to its latest reblogs, newest first."""
         return self._own_texts(limit, reblogs=True)
 
-    def recent_originals(self, limit: int = 20) -> list[str]:
-        """The bot's latest own (non-reblog) posts, newest first. Found by their
-        signature tag when one is set; otherwise only the latest posts are searched."""
-        return self._own_texts(limit, reblogs=False, tag=self._original_tag)
+    def recent_originals(self, limit: int = 40, since: int | None = None) -> list[str]:
+        """The bot's own (non-reblog) posts of the last ORIGINALS_DAYS days (or since
+        `since`), newest first, at most `limit`; polls included as text."""
+        if since is None:
+            since = int(time.time()) - ORIGINALS_DAYS * 86400
+        texts = []
+        for post in self._own_posts(ORIGINALS_SCAN, since=since):
+            if post.get("trail"):
+                continue
+            text = " ".join(t for t in (_text(post.get("content")),
+                                        _poll_text(post.get("content"))) if t)
+            if text:
+                texts.append(text)
+                if len(texts) >= limit:
+                    break
+        return texts
+
+    def own_series_texts(self, tag: str, limit: int = 20) -> list[str]:
+        """The bot's latest own posts carrying a series tag (riddles, polls), newest
+        first, polls included as text: the whole series' history, not just this week."""
+        texts = []
+        for post in self._own_posts(limit, tag=tag):
+            if post.get("trail"):
+                continue
+            text = " ".join(t for t in (_text(post.get("content")),
+                                        _poll_text(post.get("content"))) if t)
+            if text:
+                texts.append(text)
+        return texts
 
     def create_post(self, text: str, tags: tuple[str, ...] = ()) -> str:
         body = {"content": [{"type": "text", "text": text}], "state": "published"}

@@ -1,6 +1,7 @@
 """Persistent bot state. Only hashed keys are stored (the file is public)."""
 from __future__ import annotations
 
+import base64
 import hashlib
 import hmac
 import json
@@ -13,6 +14,43 @@ from pathlib import Path
 def key_hash(secret: str, *parts: str) -> str:
     msg = "\x1f".join(parts).encode("utf-8")
     return hmac.new(secret.encode("utf-8"), msg, hashlib.sha256).hexdigest()[:16]
+
+
+def _stream(secret: str, nonce: bytes, n: int) -> bytes:
+    out = b""
+    counter = 0
+    while len(out) < n:
+        out += hmac.new(secret.encode("utf-8"), b"seal" + nonce + counter.to_bytes(4, "big"),
+                        hashlib.sha256).digest()
+        counter += 1
+    return out[:n]
+
+
+def seal(secret: str, text: str) -> str:
+    """`text` encrypted and authenticated with the secret, for the public state file
+    (a riddle's answer until it is revealed). Only the secret's holder can read it."""
+    data = text.encode("utf-8")
+    nonce = os.urandom(12)
+    body = bytes(a ^ b for a, b in zip(data, _stream(secret, nonce, len(data))))
+    tag = hmac.new(secret.encode("utf-8"), b"tag" + nonce + body, hashlib.sha256).digest()[:16]
+    return base64.urlsafe_b64encode(nonce + tag + body).decode("ascii")
+
+
+def unseal(secret: str, token: str) -> str | None:
+    """The text seal() hid, or None if the token is damaged or from another secret."""
+    try:
+        raw = base64.urlsafe_b64decode(token.encode("ascii"))
+    except (ValueError, AttributeError):
+        return None
+    nonce, tag, body = raw[:12], raw[12:28], raw[28:]
+    want = hmac.new(secret.encode("utf-8"), b"tag" + nonce + body, hashlib.sha256).digest()[:16]
+    if len(raw) < 28 or not hmac.compare_digest(tag, want):
+        return None
+    data = bytes(a ^ b for a, b in zip(body, _stream(secret, nonce, len(body))))
+    try:
+        return data.decode("utf-8")
+    except UnicodeDecodeError:
+        return None
 
 
 @dataclass
@@ -42,6 +80,11 @@ class State:
     # When the bot answered each person (hashed name -> Unix times within the last
     # hour), so one person's burst of replies is answered spaced out.
     person_replies: dict[str, list] = field(default_factory=dict)
+    # When the bot published anything (Unix times within the last hour), for the
+    # blog-wide hourly cap, and when it answered in each reblog chain (hashed chain root
+    # -> Unix times within the last hour), so one lively chain does not flood the blog.
+    recent_publishes: list = field(default_factory=list)
+    chain_replies: dict[str, list] = field(default_factory=dict)
     # Scheduled work on the bot's own posts: {"kind", "post" (own post id), "due" (Unix
     # time)}. Only the bot's own public post ids are kept: no names, no text.
     pending: list[dict] = field(default_factory=list)
@@ -83,8 +126,10 @@ class State:
     def blog_allowed(self, blog_name: str, per_blog_limit: int) -> bool:
         return self.per_blog_today.get(self.key("blog", blog_name), 0) < per_blog_limit
 
-    def record_publish(self, blog_name: str | None) -> None:
+    def record_publish(self, blog_name: str | None, now: int | None = None) -> None:
         self.published_today += 1
+        if now is not None:
+            self.recent_publishes.append(now)
         if blog_name is not None:
             k = self.key("blog", blog_name)
             self.per_blog_today[k] = self.per_blog_today.get(k, 0) + 1
@@ -92,6 +137,8 @@ class State:
     def refund_publish(self, blog_name: str | None) -> None:
         """Undo record_publish when Tumblr clearly rejected the post."""
         self.published_today = max(0, self.published_today - 1)
+        if self.recent_publishes:
+            self.recent_publishes.pop()
         if blog_name is not None:
             k = self.key("blog", blog_name)
             left = self.per_blog_today.get(k, 0) - 1
@@ -132,8 +179,25 @@ class State:
         times = self.person_replies.get(self.key("person", who.lower()), [])
         return [t for t in times if isinstance(t, int) and now - 3600 < t <= now]
 
-    def add_pending(self, kind: str, post_id: str, due: int) -> None:
-        self.pending.append({"kind": kind, "post": str(post_id), "due": int(due)})
+    def hour_full(self, now: int, limit: int) -> bool:
+        """Whether the bot already published `limit` posts in the last hour."""
+        recent = [t for t in self.recent_publishes if isinstance(t, int) and now - 3600 < t <= now]
+        return limit > 0 and len(recent) >= limit
+
+    def chain_replied(self, root: str, now: int) -> None:
+        k = self.key("chain", root)
+        self.chain_replies[k] = [*self.chain_replies.get(k, []), now]
+
+    def chain_reply_times(self, root: str, now: int) -> list[int]:
+        """When the bot answered in this reblog chain in the last hour."""
+        times = self.chain_replies.get(self.key("chain", root), [])
+        return [t for t in times if isinstance(t, int) and now - 3600 < t <= now]
+
+    def add_pending(self, kind: str, post_id: str, due: int, sealed: str | None = None) -> None:
+        item = {"kind": kind, "post": str(post_id), "due": int(due)}
+        if sealed:
+            item["sealed"] = sealed  # see seal(): never plain text
+        self.pending.append(item)
 
     def due_pending(self, now: int) -> list[dict]:
         return sorted((p for p in self.pending if isinstance(p, dict)
@@ -154,6 +218,11 @@ class State:
         recent = {k: [t for t in v if isinstance(t, int) and t > now - 3600]
                   for k, v in self.person_replies.items() if isinstance(v, list)}
         self.person_replies = {k: v for k, v in recent.items() if v}
+        chains = {k: [t for t in v if isinstance(t, int) and t > now - 3600]
+                  for k, v in self.chain_replies.items() if isinstance(v, list)}
+        self.chain_replies = {k: v for k, v in chains.items() if v}
+        self.recent_publishes = [t for t in self.recent_publishes
+                                 if isinstance(t, int) and t > now - 3600]
         # Work overdue by more than a week is no longer worth doing.
         self.pending = [p for p in self.pending if isinstance(p, dict)
                         and isinstance(p.get("due"), int) and p["due"] > now - 7 * 86400]
@@ -182,6 +251,8 @@ def load_state(path: Path, secret: str) -> State:
         thread_roots=dict(data.get("thread_roots", {})),
         like_blog_at=dict(data.get("like_blog_at", {})),
         person_replies=dict(data.get("person_replies", {})),
+        recent_publishes=list(data.get("recent_publishes", [])),
+        chain_replies=dict(data.get("chain_replies", {})),
         pending=list(data.get("pending", [])),
         series=dict(data.get("series", {})),
         llm_down_since=data.get("llm_down_since"),

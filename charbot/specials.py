@@ -13,12 +13,13 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from .actions import CLAUDE_BUDGET_FACTOR, DAILY_LIMIT_SUBCODE, RunStats, _reblog_tags
-from .brain import TR_TZ, LLMError, LLMUnavailable
+from .actions import (BLOG_HOURLY_MAX, CLAUDE_BUDGET_FACTOR, DAILY_LIMIT_SUBCODE, RunStats,
+                      _reblog_tags)
+from .brain import TR_TZ, LLMError, LLMUnavailable, riddle_answer
 from .config import Config
 from .npf import Mention, build_comment_content, poll_block, text_blocks
 from .posts import post_context_from_api
-from .state import State
+from .state import State, seal, unseal
 from .tumblr_client import TumblrError
 
 # (slot, kind, weekday, earliest local hour); weekday 0 is Monday. Each slot is tried
@@ -46,6 +47,8 @@ SERIES = {"poll": "poll", "poll_result": "poll", "episode": "episode",
           "awards_call": "awards", "awards": "awards"}
 # Series whose first tag is given to the model as the series' name.
 NAMED_SERIES = ("poll", "episode", "awards")
+# Kinds written with the series' earlier posts in view, so none is repeated.
+WITH_PAST = ("poll", "riddle")
 # How the weekly report labels each series' posts.
 REPORT_LABELS = {"poll": "anket", "episode": "dizi", "riddle": "bilmece", "awards": "ödüller"}
 
@@ -117,12 +120,24 @@ class _Run:
     # -- shared steps -----------------------------------------------------------------
     def budget_left(self) -> bool:
         return (self.state.can_publish(self.cfg.daily_limit)
-                and self.state.claude_budget_left(CLAUDE_BUDGET_FACTOR * self.cfg.daily_limit))
+                and self.state.claude_budget_left(CLAUDE_BUDGET_FACTOR * self.cfg.daily_limit)
+                and not self.state.hour_full(self.now, BLOG_HOURLY_MAX))
+
+    def past(self, kind: str) -> list[str]:
+        """The series' earlier posts, newest first, found by its first tag."""
+        tags = self.series_tags(kind)
+        if kind not in WITH_PAST or not tags:
+            return []
+        try:
+            return self.tumblr.own_series_texts(tags[0])
+        except TumblrError:
+            return []
 
     def write(self, kind: str, context: str | None = None):
+        past = self.past(kind)
         self.state.record_claude_call(None)
         try:
-            decision = self.brain.write_special(kind, context, self.name(kind))
+            decision = self.brain.write_special(kind, context, self.name(kind), past=past)
         except LLMUnavailable as e:
             self.state.refund_claude_call(None)
             self.stats.errors += 1
@@ -137,7 +152,7 @@ class _Run:
 
     def publish(self, send) -> str | None:
         """Send one post; returns its id, or None if Tumblr refused it."""
-        self.state.record_publish(None)
+        self.state.record_publish(None, self.now)
         try:
             post_id = send()
         except TumblrError as e:
@@ -251,7 +266,10 @@ class _Run:
         post_id = self.publish(lambda: self.tumblr.create_post(decision.comment,
                                                                self.tags("riddle")))
         if post_id:
-            self.state.add_pending("riddle_reveal", post_id, self.now + REVEAL_AFTER)
+            # The answer waits for tomorrow sealed: the state file is public.
+            answer = riddle_answer(decision.reason)
+            sealed = seal(self.state.secret, answer) if answer and self.state.secret else None
+            self.state.add_pending("riddle_reveal", post_id, self.now + REVEAL_AFTER, sealed)
 
     def post_awards_call(self, due: int) -> None:
         decision = self.write("awards_call")
@@ -273,13 +291,16 @@ class _Run:
             self.reblog_own(post, build_comment_content(decision.comment, None), "poll_result")
         return True
 
-    def riddle_reveal(self, post_id: str) -> bool:
+    def riddle_reveal(self, post_id: str, sealed: str | None = None) -> bool:
         post = self.own_post(post_id)
         if post is None:
             return True
         comments = self.comments(post_id)
         listed = "\n".join(f"- {b}: {t}" for b, t in comments) or "(no comments)"
         context = f"The bilmece:\n{_texts(post.get('content'))}\n\nComments:\n{listed}"
+        answer = unseal(self.state.secret, sealed) if sealed else None
+        if answer:
+            context += f"\n\nThe answer you chose when you posed it: {answer}"
         decision = self.write("riddle_reveal", context)
         if decision is not None:
             names = [b for b, _ in comments]
@@ -431,7 +452,8 @@ def handle_specials(tumblr, brain, state: State, cfg: Config, now: int) -> RunSt
                 state.drop_pending(item)
                 continue
             stats.seen += 1
-            if handler(item["post"]):
+            extra = {"sealed": item["sealed"]} if isinstance(item.get("sealed"), str) else {}
+            if handler(item["post"], **extra):
                 state.drop_pending(item)
             return stats
         for slot, kind, weekday, hour in WEEKLY:

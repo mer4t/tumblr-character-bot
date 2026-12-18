@@ -246,19 +246,41 @@ def test_recent_comments_pages_until_enough(client):
         assert "offset=20" in rsps.calls[1].request.url and "limit=10" in rsps.calls[1].request.url
 
 
-def test_recent_originals_found_by_signature_tag():
+def test_recent_originals_look_past_the_reblogs_for_two_weeks(client):
+    """Most posts are reblogs with the same tags: own posts are found among them,
+    page after page, back to the cutoff; polls come as text."""
     import responses as r
-    from dataclasses import replace
 
-    cfg = Config(blog_name="ownblog", consumer_key="ck", consumer_secret="cs", oauth_token="ot",
-                 oauth_secret="os", persona="p")
-    tagged = TumblrClient(replace(cfg, original_tags=("my window", "sig")))
+    now = 1_800_000_000
+    reblogs = [{"trail": [{"x": 1}], "timestamp": now - 60,
+                "content": [{"type": "text", "text": "a reblog"}]}] * 19
+    first = [*reblogs, {"trail": [], "timestamp": now - 3600,
+                        "content": [{"type": "text", "text": "yorgan"}]}]
+    second = [{"trail": [], "timestamp": now - 5 * 86400, "content": [
+                  {"type": "text", "text": "anket vakti"},
+                  {"type": "poll", "question": "tabak?", "answers": [
+                      {"answer_text": "kek"}, {"answer_text": "meyve"}]}]},
+              {"trail": [], "timestamp": now - 15 * 86400,
+               "content": [{"type": "text", "text": "too old"}]}]
+    with r.RequestsMock() as rsps:
+        rsps.add(r.GET, f"{BASE}/blog/ownblog/posts", json=ok({"posts": first}))
+        rsps.add(r.GET, f"{BASE}/blog/ownblog/posts", json=ok({"posts": second}))
+        got = client.recent_originals(since=now - 14 * 86400)
+        assert got == ["yorgan", "anket vakti tabak?: kek / meyve"]
+        assert "tag=" not in rsps.calls[0].request.url
+        assert len(rsps.calls) == 2
+
+
+def test_own_series_texts_read_by_series_tag(client):
+    import responses as r
+
     with r.RequestsMock() as rsps:
         rsps.add(r.GET, f"{BASE}/blog/ownblog/posts", json=ok({"posts": [
-            {"trail": [], "content": [{"type": "text", "text": "own post"}]},
+            {"trail": [], "content": [{"type": "text", "text": "salı bilmecesi"}]},
+            {"trail": [{"x": 1}], "content": [{"type": "text", "text": "cevap nar"}]},
         ]}))
-        assert tagged.recent_originals() == ["own post"]
-        assert "tag=my+window" in rsps.calls[0].request.url
+        assert client.own_series_texts("riddletag") == ["salı bilmecesi"]
+        assert "tag=riddletag" in rsps.calls[0].request.url
 
 
 def test_recent_exchanges_pairs_comments_with_who_they_answered(client):

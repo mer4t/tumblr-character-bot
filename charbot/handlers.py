@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from datetime import datetime
 
 from .actions import (
+    BLOG_HOURLY_MAX,
     CLAUDE_BUDGET_FACTOR,
     DAILY_LIMIT_SUBCODE,
     TAGGER_BUDGET_FACTOR,
@@ -53,6 +54,9 @@ REPLY_ID_WORKERS = range(8, 16)
 REPLY_ID_SEQUENCES = (0, 1)
 # Bot answers per person per thread; the exchange then ends.
 MAX_THREAD_REPLIES = 3
+# At most this many answers per hour in one reblog chain (everyone in it together):
+# each answer is a new reblog of the whole chain on the bot's blog.
+CHAIN_HOURLY_MAX = 3
 # The weekly roundup is the day's last own post on this weekday (Sunday); ask-box
 # invitations close the first own post on these weekdays (Tuesday, Saturday).
 ROUNDUP_WEEKDAY = 6
@@ -236,6 +240,8 @@ def _drain(items, process, state: State, now: int, stats: RunStats,
             continue
         if who and person_busy(state, who, now):
             continue  # answered this person recently: try again in a later run
+        if state.hour_full(now, BLOG_HOURLY_MAX):
+            return  # enough posts this hour: the rest waits for a later run
         stats.seen += 1
         before = stats.published
         if own_cap:
@@ -372,11 +378,14 @@ def handle_conversations(tumblr, brain, state: State, cfg: Config, now: int) -> 
         if not free:
             stats.skipped += 1
             return True
+        if len(state.chain_reply_times(root, now)) >= CHAIN_HOURLY_MAX:
+            return None  # this chain had its share this hour: answer it later
         before = stats.published + stats.drafted
         handled = _process_target(tumblr, brain, state, cfg, now, target, stats,
                                   trigger="conversation")
         if stats.published + stats.drafted > before:
             state.mark_handled(free[0], now)
+            state.chain_replied(root, now)
         return handled
 
     _drain([(key, (ts, found)) for ts, key, found in items], process, state, now, stats,
@@ -456,6 +465,18 @@ def is_bare_reaction(text: str) -> bool:
     return all(_LAUGH.fullmatch(w.lower()) for w in words)
 
 
+def _said_here(tumblr, cfg: Config, post: PostRef) -> list[str]:
+    """The bot's own replies already under one of its posts, oldest first; [] if the
+    notes cannot be read."""
+    try:
+        notes = tumblr.reply_notes(post.blog, post.post_id)
+    except TumblrError:
+        return []
+    return [n["reply_text"].strip() for n in reversed(notes)
+            if is_own_blog(n.get("blog_name"), cfg) and isinstance(n.get("reply_text"), str)
+            and n["reply_text"].strip()]
+
+
 def _process_comment(tumblr, brain, state, cfg, now, c: Comment, stats) -> bool:
     who = c.author
     if not state.blog_allowed(who, cfg.per_blog_limit) or not state.tagger_budget_left(
@@ -486,10 +507,11 @@ def _process_comment(tumblr, brain, state, cfg, now, c: Comment, stats) -> bool:
     if ctx.adult or is_adult_text(c.text):
         stats.skipped += 1
         return True
+    said_here = _said_here(tumblr, cfg, c.post)
     state.record_claude_call(who)
     try:
         decision = brain.decide(ctx, trigger="comment", tagger=who, tagger_is_author=False,
-                                reply_text=c.text)
+                                reply_text=c.text, said_here=said_here)
     except LLMUnavailable as e:
         state.refund_claude_call(who)
         stats.errors += 1
@@ -508,7 +530,7 @@ def _process_comment(tumblr, brain, state, cfg, now, c: Comment, stats) -> bool:
         except TumblrError:
             stats.errors += 1
         return True
-    state.record_publish(who)
+    state.record_publish(who, now)
     try:
         _post_reply(tumblr, state, c, clip_reply(decision.comment, MAX_REPLY_LEN), now)
     except TumblrError as e:
@@ -636,7 +658,7 @@ def _process_ask(tumblr, brain, state, cfg, now, ask, stats) -> bool | None:
         except TumblrError:
             stats.errors += 1
         return True
-    state.record_publish(asker)
+    state.record_publish(asker, now)
     try:
         tumblr.answer_ask(ask, decision.comment,
                           _reblog_tags(cfg.ask_tags or cfg.reblog_tags, decision.tags))
@@ -687,6 +709,8 @@ def handle_original(tumblr, brain, state: State, cfg: Config, now: int) -> RunSt
     if not (state.can_publish(cfg.daily_limit)
             and state.claude_budget_left(CLAUDE_BUDGET_FACTOR * cfg.daily_limit)):
         return stats
+    if state.hour_full(now, BLOG_HOURLY_MAX):
+        return stats
     stats.seen += 1
     state.record_claude_call(None)
     try:
@@ -714,7 +738,7 @@ def handle_original(tumblr, brain, state: State, cfg: Config, now: int) -> RunSt
         stats.skipped += 1
         return stats
     tags = _reblog_tags(cfg.original_tags or cfg.reblog_tags, decision.tags)
-    state.record_publish(None)
+    state.record_publish(None, now)
     try:
         tumblr.create_post(decision.comment, tags)
     except TumblrError as e:
@@ -827,6 +851,8 @@ def handle_likes(tumblr, brain, state: State, cfg: Config, now: int) -> RunStats
         else:
             if 0 < cfg.likes_per_run <= stats.published + stats.drafted:
                 break  # enough answered this run; the cursor keeps the rest for later
+            if state.hour_full(now, BLOG_HOURLY_MAX):
+                break  # enough posts this hour; the cursor keeps the rest for later
             stats.seen += 1
             answered = stats.published + stats.drafted
             handled = _process_like(tumblr, brain, state, cfg, now, ref, like_key, stats)

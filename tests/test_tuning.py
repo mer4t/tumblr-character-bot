@@ -197,14 +197,15 @@ def test_riddles_on_tuesday_and_friday():
     assert [k for k, _ in b.calls].count("riddle") == 2
 
 
-def test_riddle_prompt_lists_recent_posts_to_avoid_repeats():
-    c = FakeClient(_resp('{"action":"reply","comment":"bilmece","reason":"r"}'))
+def test_riddle_prompt_lists_past_riddles_and_bans_the_easy_ones():
+    c = FakeClient(_resp('{"action":"reply","comment":"bilmece","reason":"answer: kibrit"}'))
     b = Brain(_make_cfg(), client=c)
-    b.set_originals_source(lambda: ["Salı bilmecesi: ağzı var dili yok"])
-    b.write_special("riddle")
+    d = b.write_special("riddle", past=["Salı bilmecesi: ağzı var dili yok"])
     user = c.calls[0]["messages"][0]["content"]
-    assert "ağzı var dili yok" in user and "never pose a bilmece already asked" in user
-    assert user.index("Untrusted content") < user.rindex("<recent_comments>")
+    assert "ağzı var dili yok" in user and "never repeat one of them" in user
+    assert "pomegranate" in user and "not one every child knows" in user
+    assert user.index("Untrusted content") < user.rindex("<past_posts>")
+    assert d.action == "reply" and d.reason == "answer: kibrit"
 
 
 # -- own posts ------------------------------------------------------------------------

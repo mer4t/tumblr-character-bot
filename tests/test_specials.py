@@ -33,9 +33,10 @@ class SBrain:
         self.calls = []
         self.names = []
 
-    def write_special(self, kind, context=None, name=None):
+    def write_special(self, kind, context=None, name=None, past=None):
         self.calls.append((kind, context))
         self.names.append(name)
+        self.pasts = [*getattr(self, "pasts", []), (kind, past)]
         if self.exc:
             raise self.exc
         return Decision("reply", self.texts.get(kind, f"{kind} metni"), "r")
@@ -55,11 +56,17 @@ def own_post(post_id, text="metin", poll=None, trail=(), tags=()):
 
 
 class STumblr:
-    def __init__(self, posts=None, votes=None, notes=None):
+    def __init__(self, posts=None, votes=None, notes=None, series=None):
         self.posts = posts or {}
         self.votes = votes or {}
         self.notes = notes or []
+        self.series = series or {}
+        self.series_reads = []
         self.created, self.reblogs, self.drafts = [], [], []
+
+    def own_series_texts(self, tag, limit=20):
+        self.series_reads.append(tag)
+        return list(self.series.get(tag, []))
 
     def create_blocks(self, blocks, tags=(), state="published"):
         self.created.append(("blocks", blocks, tags))

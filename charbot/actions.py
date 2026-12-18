@@ -56,6 +56,9 @@ class OwnDailyLimit(StopRun):
 # a call, so these bound API spend even when little gets published.
 CLAUDE_BUDGET_FACTOR = 3
 TAGGER_BUDGET_FACTOR = 2
+# At most this many posts in any hour, all kinds together: after a pause the backlog
+# goes out spread over the next hours instead of flooding followers' dashboards.
+BLOG_HOURLY_MAX = 8
 
 
 MAX_REBLOG_TAGS = 6
@@ -120,7 +123,7 @@ def _submit(send, *, state: State, stats: RunStats, post_key: str, now: int,
     the daily counters before sending and refunded only when Tumblr clearly said no.
     """
     if charge:
-        state.record_publish(charge_blog)
+        state.record_publish(charge_blog, now)
     try:
         send()
     except TumblrError as e:

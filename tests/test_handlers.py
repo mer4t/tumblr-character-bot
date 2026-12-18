@@ -1194,10 +1194,11 @@ def test_comment_answered_in_its_own_thread_then_in_the_same_thread():
     assert ctx.post_id == "55" and kw["trigger"] == "comment" and kw["tagger"] == "bee"
     assert kw["reply_text"] == "çay mı kahve mi" and kw["tagger_is_author"] is False
     assert s.published_today == 1 and s.claude_calls_today == 1
-    # the same person again on the same post: straight into the known thread
+    # the same person again on the same post: straight into the known thread (the
+    # notes are read once, only to show the bot what it already said there)
     t2 = CommentTumblr([comment_notif(2, ts=notif_ts + 30)], notes_ts=0)
     handle_comments(t2, b, s, cfg(), notif_ts + 90)
-    assert t2.replies[0][4] == LIVE_ID and t2.tries == 1 and t2.notes_calls == 0
+    assert t2.replies[0][4] == LIVE_ID and t2.tries == 1 and t2.notes_calls == 1
     assert handle_comments(t2, b, s, cfg(), notif_ts + 99).seen == 0  # not answered twice
 
 
