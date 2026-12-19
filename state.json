@@ -4,11 +4,7 @@
     "cb762f23f1701b4a": 1,
     "d14ac0d4d2f72252": 2
   },
-  "chain_replies": {
-    "c040f25d33f009ea": [
-      1797689456
-    ]
-  },
+  "chain_replies": {},
   "claude_calls_today": 12,
   "comments_since": 1796387871,
   "conversations_since": 1796299629,
@@ -1248,15 +1244,9 @@
     "cb762f23f1701b4a": 1,
     "d14ac0d4d2f72252": 2
   },
-  "person_replies": {
-    "2e61932f1de2c902": [
-      1797689456
-    ]
-  },
+  "person_replies": {},
   "published_today": 12,
-  "recent_publishes": [
-    1797689456
-  ],
+  "recent_publishes": [],
   "series": {
     "n": 2,
     "post": "836176978092654592"
