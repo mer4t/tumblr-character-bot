@@ -1,11 +1,16 @@
 {
   "attempts": {},
   "attempts_per_blog_today": {
+    "39275d845ccdf9fa": 1,
     "cb762f23f1701b4a": 1,
     "d14ac0d4d2f72252": 2
   },
-  "chain_replies": {},
-  "claude_calls_today": 12,
+  "chain_replies": {
+    "f2a55f53a61b2563": [
+      1797697258
+    ]
+  },
+  "claude_calls_today": 14,
   "comments_since": 1796387871,
   "conversations_since": 1796299629,
   "day": "2026-12-19",
@@ -569,6 +574,7 @@
     "747789907ec73cd1": 1796642738,
     "74aaa5b63d0f964a": 1796738475,
     "74b6170d6b79fbc8": 1796413249,
+    "74b7aea2b9e0956b": 1797697258,
     "74f37259fb112a1e": 1796382068,
     "75057b550a715fad": 1796397345,
     "7509aab862008040": 1796447443,
@@ -590,6 +596,7 @@
     "7738bb0babf887c3": 1796384456,
     "7739ee60f728c00e": 1796365246,
     "77ecf1d8b8139d71": 1796472172,
+    "77f9e650024b128e": 1797697258,
     "785969f4acbf2186": 1797592556,
     "78691c46fed59a21": 1796291144,
     "7881b7852b135d47": 1796580946,
@@ -844,6 +851,7 @@
     "ad111595b595eb00": 1797668451,
     "ad11415a9bb23146": 1797232851,
     "ad373d637222f447": 1796403941,
+    "ae14fcc800cf9b9b": 1797697258,
     "ae567c68558ea960": 1796395846,
     "ae5d042aed044371": 1796739938,
     "af64a30e5895dd79": 1797424844,
@@ -1225,7 +1233,7 @@
     "ff78232f20501424": 1797603354,
     "ffcc75875bf74b8e": 1796581867
   },
-  "last_original_at": 1797681062,
+  "last_original_at": 1797697258,
   "like_blog_at": {
     "511fedc96630001d": 1797669948,
     "65f6650fbff435ba": 1797674145,
@@ -1238,15 +1246,23 @@
   "llm_alert_day": "",
   "llm_down_since": null,
   "notifications_since": 1796274752,
-  "originals_today": 2,
+  "originals_today": 3,
   "pending": [],
   "per_blog_today": {
+    "39275d845ccdf9fa": 1,
     "cb762f23f1701b4a": 1,
     "d14ac0d4d2f72252": 2
   },
-  "person_replies": {},
-  "published_today": 12,
-  "recent_publishes": [],
+  "person_replies": {
+    "9d92c341582ae894": [
+      1797697258
+    ]
+  },
+  "published_today": 14,
+  "recent_publishes": [
+    1797697258,
+    1797697258
+  ],
   "series": {
     "n": 2,
     "post": "836176978092654592"
