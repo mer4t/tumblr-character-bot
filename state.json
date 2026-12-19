@@ -4,7 +4,7 @@
     "d14ac0d4d2f72252": 2
   },
   "chain_replies": {},
-  "claude_calls_today": 9,
+  "claude_calls_today": 10,
   "comments_since": 1796387871,
   "conversations_since": 1796299629,
   "day": "2026-12-19",
@@ -1243,19 +1243,15 @@
   "llm_down_since": null,
   "notifications_since": 1796274752,
   "originals_today": 1,
-  "pending": [
-    {
-      "due": 1797678082,
-      "kind": "riddle_reveal",
-      "post": "836335513389727744"
-    }
-  ],
+  "pending": [],
   "per_blog_today": {
     "d14ac0d4d2f72252": 2
   },
   "person_replies": {},
-  "published_today": 9,
-  "recent_publishes": [],
+  "published_today": 10,
+  "recent_publishes": [
+    1797678344
+  ],
   "series": {
     "n": 2,
     "post": "836176978092654592"
