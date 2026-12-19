@@ -3,11 +3,7 @@
   "attempts_per_blog_today": {
     "d14ac0d4d2f72252": 2
   },
-  "chain_replies": {
-    "b3835f12948ac464": [
-      1797668451
-    ]
-  },
+  "chain_replies": {},
   "claude_calls_today": 8,
   "comments_since": 1796387871,
   "conversations_since": 1796299629,
@@ -1256,14 +1252,9 @@
   "per_blog_today": {
     "d14ac0d4d2f72252": 2
   },
-  "person_replies": {
-    "f9517a9a0663ee29": [
-      1797668451
-    ]
-  },
+  "person_replies": {},
   "published_today": 8,
   "recent_publishes": [
-    1797668451,
     1797669948
   ],
   "series": {
