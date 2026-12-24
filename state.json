@@ -1,10 +1,15 @@
 {
   "attempts": {},
   "attempts_per_blog_today": {
+    "0d84435d4c675f36": 1,
     "900a0d93dc5483db": 2
   },
-  "chain_replies": {},
-  "claude_calls_today": 3,
+  "chain_replies": {
+    "096106f3a4ef0ac5": [
+      1798111546
+    ]
+  },
+  "claude_calls_today": 5,
   "comments_since": 1796387871,
   "conversations_since": 1796299629,
   "day": "2026-12-24",
@@ -150,6 +155,7 @@
     "1b9bb0720d7672c3": 1796413544,
     "1be21d40a9e38378": 1796585741,
     "1c20ef0139c5a0c4": 1796335541,
+    "1c39967808b962ee": 1798111546,
     "1c3caf5e5e4c05dc": 1796334047,
     "1c596eb6be3e628b": 1796275814,
     "1ce4c8be4772ecd3": 1796334648,
@@ -319,6 +325,7 @@
     "3c4115be11053cf8": 1796312746,
     "3c6eaeba68ba6f83": 1796388046,
     "3cba3eefbfa14bae": 1796338549,
+    "3cbbfcd7c73defae": 1798111546,
     "3cc2bc74b4fc8533": 1796496340,
     "3cd3090b6b30b520": 1797399946,
     "3ce787bc276a9720": 1796472337,
@@ -775,6 +782,7 @@
     "936b1074ebe27286": 1796417146,
     "93e30360944f3824": 1796306478,
     "9472b0d53b5d40c3": 1796581536,
+    "9488d3bb0c34ca40": 1798111546,
     "94b02f1b621df3ab": 1796497267,
     "94fbcea64c1676af": 1796456137,
     "9524a1af6b2e3417": 1796302557,
@@ -1319,7 +1327,7 @@
     "ff78232f20501424": 1797603354,
     "ffcc75875bf74b8e": 1796581867
   },
-  "last_original_at": 1798096259,
+  "last_original_at": 1798111546,
   "like_blog_at": {
     "20dbc1c50d22318f": 1798028157,
     "c99fddc4d41b134d": 1798030547
@@ -1328,14 +1336,22 @@
   "llm_alert_day": "",
   "llm_down_since": null,
   "notifications_since": 1796274752,
-  "originals_today": 1,
+  "originals_today": 2,
   "pending": [],
   "per_blog_today": {
+    "0d84435d4c675f36": 1,
     "900a0d93dc5483db": 1
   },
-  "person_replies": {},
-  "published_today": 2,
-  "recent_publishes": [],
+  "person_replies": {
+    "113f5367f7e86b67": [
+      1798111546
+    ]
+  },
+  "published_today": 4,
+  "recent_publishes": [
+    1798111546,
+    1798111546
+  ],
   "series": {
     "n": 2,
     "post": "836176978092654592"
