@@ -5,7 +5,7 @@
     "da90575abb05e85c": 1
   },
   "chain_replies": {},
-  "claude_calls_today": 5,
+  "claude_calls_today": 6,
   "comments_since": 1796387871,
   "conversations_since": 1796299629,
   "day": "2026-12-28",
@@ -94,6 +94,7 @@
     "0faf1a76b4796aa5": 1798111865,
     "0fb83eab148e2215": 1796414736,
     "0fc6c908e36650ed": 1796472172,
+    "10773dce962040c9": 1798452082,
     "108752c268832b43": 1796573134,
     "10d8e81680cc9c83": 1797232546,
     "112eb017ee813d3f": 1797501940,
@@ -1431,14 +1432,21 @@
       "due": 1798523168,
       "kind": "followup",
       "post": "837221655044587520"
+    },
+    {
+      "due": 1798539082,
+      "kind": "poll_result",
+      "post": "837237711461040128"
     }
   ],
   "per_blog_today": {
     "3272c6f2c3d1ded3": 1
   },
   "person_replies": {},
-  "published_today": 4,
-  "recent_publishes": [],
+  "published_today": 5,
+  "recent_publishes": [
+    1798452082
+  ],
   "series": {
     "n": 2,
     "post": "836176978092654592"
