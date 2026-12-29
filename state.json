@@ -5,7 +5,7 @@
     "da90575abb05e85c": 2
   },
   "chain_replies": {},
-  "claude_calls_today": 6,
+  "claude_calls_today": 7,
   "comments_since": 1796387871,
   "conversations_since": 1796299629,
   "day": "2026-12-29",
@@ -744,6 +744,7 @@
     "823165725508bd75": 1796403676,
     "825bbd0e512586e4": 1796851548,
     "8263e3c10cf02aa0": 1797760249,
+    "82ce1b4f4af8d883": 1798542083,
     "83593ff296107103": 1798263671,
     "83973704cfbd8d96": 1796585140,
     "83b45b913491d1ec": 1796293866,
@@ -1430,6 +1431,12 @@
       "due": 1798707600,
       "kind": "awards",
       "post": "837143339119837184"
+    },
+    {
+      "due": 1798628483,
+      "kind": "riddle_reveal",
+      "post": "837332108250841088",
+      "sealed": "a2sZyILqJUPBtGku25WO56QAf_zdWWtNugPdn0UQ5FHF0Q=="
     }
   ],
   "per_blog_today": {
@@ -1437,10 +1444,11 @@
     "da90575abb05e85c": 2
   },
   "person_replies": {},
-  "published_today": 6,
+  "published_today": 7,
   "recent_publishes": [
     1798539337,
-    1798539337
+    1798539337,
+    1798542083
   ],
   "series": {
     "n": 2,
