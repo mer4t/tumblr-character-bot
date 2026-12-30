@@ -4,7 +4,7 @@
     "fdada29650616c86": 1
   },
   "chain_replies": {},
-  "claude_calls_today": 4,
+  "claude_calls_today": 5,
   "comments_since": 1796387871,
   "conversations_since": 1796299629,
   "day": "2026-12-30",
@@ -1441,20 +1441,16 @@
       "due": 1798707600,
       "kind": "awards",
       "post": "837143339119837184"
-    },
-    {
-      "due": 1798628483,
-      "kind": "riddle_reveal",
-      "post": "837332108250841088",
-      "sealed": "a2sZyILqJUPBtGku25WO56QAf_zdWWtNugPdn0UQ5FHF0Q=="
     }
   ],
   "per_blog_today": {
     "fdada29650616c86": 1
   },
   "person_replies": {},
-  "published_today": 4,
-  "recent_publishes": [],
+  "published_today": 5,
+  "recent_publishes": [
+    1798628485
+  ],
   "series": {
     "n": 2,
     "post": "836176978092654592"
