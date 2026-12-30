@@ -1445,15 +1445,9 @@
   "per_blog_today": {
     "fdada29650616c86": 1
   },
-  "person_replies": {
-    "eb1fdb824df5ca5f": [
-      1798608347
-    ]
-  },
+  "person_replies": {},
   "published_today": 1,
-  "recent_publishes": [
-    1798608347
-  ],
+  "recent_publishes": [],
   "series": {
     "n": 2,
     "post": "836176978092654592"
