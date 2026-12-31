@@ -6,11 +6,7 @@
     "cb762f23f1701b4a": 1,
     "cea17fe1023f2b24": 4
   },
-  "chain_replies": {
-    "0fae58fb1eac472a": [
-      1798721448
-    ]
-  },
+  "chain_replies": {},
   "claude_calls_today": 16,
   "comments_since": 1796387871,
   "conversations_since": 1796299629,
@@ -1484,16 +1480,12 @@
     "cea17fe1023f2b24": 3
   },
   "person_replies": {
-    "2e61932f1de2c902": [
-      1798721448
-    ],
     "362174a90e43b08f": [
       1798722956
     ]
   },
   "published_today": 13,
   "recent_publishes": [
-    1798721448,
     1798722956
   ],
   "series": {
