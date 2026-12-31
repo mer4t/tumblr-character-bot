@@ -2,7 +2,7 @@
   "attempts": {},
   "attempts_per_blog_today": {},
   "chain_replies": {},
-  "claude_calls_today": 3,
+  "claude_calls_today": 4,
   "comments_since": 1796387871,
   "conversations_since": 1796299629,
   "day": "2026-12-31",
@@ -1441,17 +1441,13 @@
   "llm_down_since": null,
   "notifications_since": 1796274752,
   "originals_today": 1,
-  "pending": [
-    {
-      "due": 1798707600,
-      "kind": "awards",
-      "post": "837143339119837184"
-    }
-  ],
+  "pending": [],
   "per_blog_today": {},
   "person_replies": {},
-  "published_today": 3,
-  "recent_publishes": [],
+  "published_today": 4,
+  "recent_publishes": [
+    1798707679
+  ],
   "series": {
     "n": 3,
     "post": "837445319852752896"
